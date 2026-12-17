@@ -1,0 +1,125 @@
+-- MeetingPeek 테이블 (ERD 통합안 1217-2110 기준)
+-- 서버를 켤 때마다 실행돼요 (spring.sql.init.mode: always). 그래서 모든 문장은 여러 번 실행해도 괜찮게 씁니다.
+-- 테이블 구조를 바꾼 뒤에는 로컬 DB를 지우고 다시 켜세요: docker compose down -v
+
+-- 유저 (USER는 PostgreSQL 예약어라 users)
+CREATE TABLE IF NOT EXISTS users (
+    user_id       INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nickname      VARCHAR(100),                           -- 가입 완료 시 필수
+    login_id      VARCHAR(64)  UNIQUE,                    -- 가입 완료 시 필수
+    password_hash VARCHAR(255),                           -- BCrypt 해시, 가입 완료 시 필수
+    google_sub    VARCHAR(255) NOT NULL UNIQUE,           -- Google OAuth 고유 식별자
+    email         VARCHAR(255),
+    status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING', -- PENDING / ACTIVE / WITHDRAWN
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    last_seen_at  TIMESTAMPTZ                             -- 마지막 접속 시각 (F-026)
+);
+
+-- 친구 (요청자, 수신자 한 쌍에 한 줄)
+CREATE TABLE IF NOT EXISTS friend (
+    requester_user_id INT         NOT NULL REFERENCES users (user_id),
+    receiver_user_id  INT         NOT NULL REFERENCES users (user_id),
+    status            VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    responded_at      TIMESTAMPTZ,
+    PRIMARY KEY (requester_user_id, receiver_user_id)
+);
+
+-- 채팅방 = 워크스페이스의 본체
+CREATE TABLE IF NOT EXISTS chatting_room (
+    chatting_room_id   INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    chatting_room_name VARCHAR(100) NOT NULL,
+    owner_id           INT          NOT NULL REFERENCES users (user_id), -- 방장, 워크스페이스 멤버 중 한 명
+    created_at         TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+-- 워크스페이스 (대표 채팅방 ID를 그대로 씀)
+CREATE TABLE IF NOT EXISTS work_space (
+    chatting_room_id INT PRIMARY KEY REFERENCES chatting_room (chatting_room_id)
+);
+
+CREATE TABLE IF NOT EXISTS work_space_member (
+    chatting_room_id INT         NOT NULL REFERENCES work_space (chatting_room_id),
+    user_id          INT         NOT NULL REFERENCES users (user_id),
+    joined_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (chatting_room_id, user_id)
+);
+
+-- 워크스페이스 초대 (친구 초대와 링크 초대)
+CREATE TABLE IF NOT EXISTS chatting_room_invitation (
+    invitation_id     INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    chatting_room_id  INT         NOT NULL REFERENCES work_space (chatting_room_id),
+    requester_user_id INT         NOT NULL REFERENCES users (user_id), -- 초대 생성자
+    receiver_user_id  INT                  REFERENCES users (user_id), -- 초대 수락자
+    token_hash        CHAR(64)    NOT NULL UNIQUE,
+    status            VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at        TIMESTAMPTZ NOT NULL,
+    responded_at      TIMESTAMPTZ
+);
+
+-- 워크스페이스 공용 채팅 (회의 이벤트와 별도)
+CREATE TABLE IF NOT EXISTS chatting_message (
+    chat_id            INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    chatting_room_id   INT         NOT NULL REFERENCES chatting_room (chatting_room_id),
+    chatting_sender_id INT                  REFERENCES users (user_id), -- 탈퇴하면 비어 있을 수 있음
+    content            TEXT        NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 회의
+CREATE TABLE IF NOT EXISTS meeting (
+    meeting_id       INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    chatting_room_id INT          NOT NULL REFERENCES work_space (chatting_room_id),
+    title            VARCHAR(150) NOT NULL,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+-- 회의 채팅방 (회의 ID를 그대로 씀)
+CREATE TABLE IF NOT EXISTS meeting_chat (
+    meeting_id INT PRIMARY KEY REFERENCES meeting (meeting_id)
+);
+
+CREATE TABLE IF NOT EXISTS meeting_chat_message (
+    meeting_chat_id        INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    meeting_id             INT         NOT NULL REFERENCES meeting_chat (meeting_id),
+    meeting_chat_sender_id INT                  REFERENCES users (user_id),
+    content                TEXT        NOT NULL,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 캔버스 요소의 최신 상태 (현재 화면은 여기서 바로 읽음)
+CREATE TABLE IF NOT EXISTS canvas_element (
+    element_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    meeting_id INT         NOT NULL REFERENCES meeting (meeting_id),
+    type       VARCHAR(30) NOT NULL,
+    data       JSONB       NOT NULL,           -- 좌표, 크기, 내용
+    version    INT         NOT NULL DEFAULT 0, -- 수정 버전
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at TIMESTAMPTZ
+);
+
+-- 통합 이벤트 로그: 채팅과 캔버스 변경이 회의별 공통 순번을 씀
+CREATE TABLE IF NOT EXISTS event (
+    event_id        INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    meeting_id      INT         NOT NULL REFERENCES meeting (meeting_id),
+    sequence_no     BIGINT      NOT NULL,
+    type            VARCHAR(30) NOT NULL,
+    payload         JSONB,                                                  -- 캔버스 변경 내용. 채팅은 메시지 ID만 참조
+    user_id         INT                  REFERENCES users (user_id),
+    meeting_chat_id INT                  REFERENCES meeting_chat_message (meeting_chat_id),
+    element_id      INT                  REFERENCES canvas_element (element_id),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (meeting_id, sequence_no)                                        -- 같은 회의에서 순번이 겹치지 않게
+);
+
+-- 회의별로 마지막으로 읽은 위치 (AI 캐치업 시작점)
+CREATE TABLE IF NOT EXISTS my_watching_history (
+    user_id            INT         NOT NULL REFERENCES users (user_id),
+    meeting_id         INT         NOT NULL REFERENCES meeting (meeting_id),
+    last_read_event_id INT         NOT NULL REFERENCES event (event_id),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, meeting_id)
+);
