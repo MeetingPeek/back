@@ -3,6 +3,9 @@ spring:
     name: meetingpeek
   config:
     import: "optional:file:./.env[.properties]"
+  sql:
+    init:
+      mode: always # 켤 때마다 schema.sql 실행 (IF NOT EXISTS라 여러 번 괜찮음)
   datasource:
     url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5433}/${POSTGRES_DB:meetingpeek}
     username: ${POSTGRES_USER:meetingpeek}
