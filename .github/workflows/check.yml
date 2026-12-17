@@ -1,0 +1,42 @@
+name: Back checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 테스트가 서버를 띄울 때 DB에 접속하므로 CI 전용 PostgreSQL을 함께 띄웁니다.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: meetingpeek
+          POSTGRES_USER: meetingpeek
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U meetingpeek -d meetingpeek"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5433
+      POSTGRES_DB: meetingpeek
+      POSTGRES_USER: meetingpeek
+      POSTGRES_PASSWORD: ci-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew build --no-daemon
