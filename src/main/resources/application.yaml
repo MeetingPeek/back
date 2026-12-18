@@ -10,3 +10,8 @@ spring:
     url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5433}/${POSTGRES_DB:meetingpeek}
     username: ${POSTGRES_USER:meetingpeek}
     password: ${POSTGRES_PASSWORD}
+
+meetingpeek:
+  chat:
+    jwt-secret-base64: ${CHAT_JWT_SECRET_BASE64:}
+    allowed-origin: ${CHAT_ALLOWED_ORIGIN:http://localhost:5173}
