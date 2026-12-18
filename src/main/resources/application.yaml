@@ -15,3 +15,4 @@ meetingpeek:
   chat:
     jwt-secret-base64: ${CHAT_JWT_SECRET_BASE64:}
     allowed-origin: ${CHAT_ALLOWED_ORIGIN:http://localhost:5173}
+    invite-ttl: ${CHAT_INVITE_TTL:PT24H}

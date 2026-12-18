@@ -62,6 +62,26 @@ STOMP `CONNECT`와 HTTP 기록 조회에 `Authorization: Bearer <accessToken>`�
 
 기록 응답은 최신순 `messages`와 다음 조회에 사용할 `nextBefore`를 반환합니다. 첫 조회에서는 `before`를 생략합니다. 구독과 기록 조회에서 같은 메시지가 들어올 수 있으므로 화면에서는 `payload.messageId`로 중복을 제거합니다.
 
+### 채팅방과 초대
+
+채팅방을 만들면 같은 ID의 워크스페이스가 생성되고, 요청한 사용자가 방장이 됩니다. 멤버 정원은 방장을 포함해 10명입니다.
+
+| 동작 | 요청 | 본문 |
+| --- | --- | --- |
+| 방 만들기 | `POST /api/chatroom` | `{"name":"우리 팀"}` |
+| 내 방 목록 | `GET /api/chatroom` | |
+| 방과 하위 기록 삭제 | `DELETE /api/chatroom/{chatroomId}` | |
+| 멤버 및 방장 여부 조회 | `GET /api/chatroom/{chatroomId}/member` | |
+| 방 나가기 | `DELETE /api/chatroom/{chatroomId}/member/me` | |
+| 방장 넘기기 | `PATCH /api/chatroom/{chatroomId}/owner` | `{"userId":7}` |
+| 초대 토큰 발급 | `POST /api/chatroom/{chatroomId}/invite` | |
+| 초대 정보 조회 | `GET /api/chatroom/invite/{inviteToken}` | |
+| 초대에 응답 | `POST /api/chatroom/invite/{inviteToken}` | `{"decision":"ACCEPT"}` 또는 `{"decision":"REJECT"}` |
+
+초대 발급 응답의 `inviteToken`을 프론트의 초대 페이지 링크에 넣습니다. 초대는 기본 24시간 동안 유효하며, 한 사람이 입장하거나 거절하면 사용이 끝납니다. 이미 방에 속한 사람이 새 초대를 수락하면 기존 멤버 정보를 반환합니다. 다른 사람을 더 초대할 때는 새 토큰을 발급합니다. 유효 기간은 `CHAT_INVITE_TTL`에 ISO 8601 기간을 지정해 바꿀 수 있습니다. 방장은 방장 권한을 위임한 뒤 나갈 수 있습니다. 나간 사용자가 이미 작성한 메시지는 유지됩니다.
+
+프론트는 `/user/queue/chatroom-events`에서 `{type, chatroomId, userId}` 알림을 받아 방 목록이나 멤버 목록을 새로 조회할 수 있습니다. 알림 유형은 `MEMBER_JOINED`, `MEMBER_LEFT`, `OWNER_CHANGED`, `ROOM_DELETED`입니다.
+
 ## 테스트와 종료
 
 ```sh

@@ -1,0 +1,108 @@
+package com.junsmins.meetingpeek.chat;
+
+import java.util.List;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/chatroom")
+public class ChatRoomController {
+
+	private final ChatAuthentication authentication;
+	private final ChatRoomService rooms;
+
+	public ChatRoomController(ChatAuthentication authentication, ChatRoomService rooms) {
+		this.authentication = authentication;
+		this.rooms = rooms;
+	}
+
+	@PostMapping
+	@ResponseStatus(HttpStatus.CREATED)
+	public ChatRoom create(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@Valid @RequestBody CreateRoom request) {
+		return rooms.create(userId(authorization), request.name());
+	}
+
+	@GetMapping
+	public List<ChatRoom> list(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+		return rooms.list(userId(authorization));
+	}
+
+	@DeleteMapping("/{chatroomId}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void delete(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId) {
+		rooms.delete(chatroomId, userId(authorization));
+	}
+
+	@GetMapping("/{chatroomId}/member")
+	public List<ChatRoom.Member> members(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId) {
+		return rooms.members(chatroomId, userId(authorization));
+	}
+
+	@DeleteMapping("/{chatroomId}/member/me")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void leave(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId) {
+		rooms.leave(chatroomId, userId(authorization));
+	}
+
+	@PatchMapping("/{chatroomId}/owner")
+	public ChatRoom transferOwner(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId, @Valid @RequestBody TransferOwner request) {
+		return rooms.transferOwner(chatroomId, userId(authorization), request.userId());
+	}
+
+	@PostMapping("/{chatroomId}/invite")
+	@ResponseStatus(HttpStatus.CREATED)
+	public ChatRoomService.IssuedInvite invite(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId) {
+		return rooms.invite(chatroomId, userId(authorization));
+	}
+
+	@GetMapping("/invite/{inviteToken}")
+	public ChatRoomService.InvitePreview previewInvite(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable String inviteToken) {
+		return rooms.previewInvite(inviteToken, userId(authorization));
+	}
+
+	@PostMapping("/invite/{inviteToken}")
+	public ChatRoomService.InviteResponse respondToInvite(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable String inviteToken, @Valid @RequestBody RespondToInvite request) {
+		return rooms.respondToInvite(inviteToken, userId(authorization), request.decision());
+	}
+
+	private int userId(String authorization) {
+		return authentication.authenticate(authorization).userId();
+	}
+
+	public record CreateRoom(@NotBlank @Size(max = 100) String name) {
+	}
+
+	public record TransferOwner(@Positive int userId) {
+	}
+
+	public record RespondToInvite(@NotNull ChatRoomService.InviteDecision decision) {
+	}
+}

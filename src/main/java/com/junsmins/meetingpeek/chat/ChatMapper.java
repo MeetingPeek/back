@@ -22,12 +22,12 @@ public interface ChatMapper {
 	@Select("SELECT EXISTS (SELECT 1 " + MEMBERSHIP + ")")
 	boolean isMember(@Param("roomId") int roomId, @Param("userId") int userId);
 
-	// 같은 방의 메시지가 저장되는 순서를 맞추고, 저장 중 멤버십이 삭제되는 것을 막는다.
+	// 방 관리와 같은 행을 먼저 잠가 전송과 멤버 변경이 겹치지 않게 한다.
 	@Select("""
 			SELECT ws.chatting_room_id FROM work_space ws
 			WHERE ws.chatting_room_id = #{roomId} AND EXISTS (
 			SELECT 1
-			""" + MEMBERSHIP + "FOR SHARE OF wm) FOR UPDATE OF ws")
+			""" + MEMBERSHIP + ") FOR UPDATE OF ws")
 	Integer lockRoomForSend(@Param("roomId") int roomId, @Param("userId") int userId);
 
 	@Select(value = """

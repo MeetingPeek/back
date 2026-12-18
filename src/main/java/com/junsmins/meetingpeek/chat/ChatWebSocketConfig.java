@@ -19,6 +19,7 @@ import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.messaging.support.NativeMessageHeaderAccessor;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -90,15 +91,20 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 			@Override
 			public Message<?> preSend(Message<?> message, MessageChannel channel) {
 				String destination = SimpMessageHeaderAccessor.getDestination(message.getHeaders());
-				if (destination == null || !ROOM_TOPIC.matcher(destination).matches()) {
+				boolean roomMessage = destination != null && ROOM_TOPIC.matcher(destination).matches();
+				String originalDestination = NativeMessageHeaderAccessor.getFirstNativeHeader(
+						SimpMessageHeaderAccessor.ORIGINAL_DESTINATION, message.getHeaders());
+				if (!roomMessage && !ChatRoomNotifications.SUBSCRIPTION.equals(originalDestination)) {
 					return message;
 				}
 
 				String sessionId = SimpMessageHeaderAccessor.getSessionId(message.getHeaders());
-				ChatAuthentication.ChatUser user = connectedUsers.get(sessionId);
-				// 이미 구독한 뒤 방을 나가거나 토큰이 만료된 세션에는 새 메시지를 보내지 않는다.
-				if (user == null || !Instant.now().isBefore(user.expiresAt())
-						|| !chatService.isMember(roomId(ROOM_TOPIC, destination), user.userId())) {
+				ChatAuthentication.ChatUser user = sessionId == null ? null : connectedUsers.get(sessionId);
+				if (user == null || !Instant.now().isBefore(user.expiresAt())) {
+					return null;
+				}
+				// 채팅을 구독한 뒤 방을 나간 세션에는 새 채팅 메시지를 보내지 않는다.
+				if (roomMessage && !chatService.isMember(roomId(ROOM_TOPIC, destination), user.userId())) {
 					return null;
 				}
 				return message;
@@ -124,7 +130,8 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 	private void authorizeSubscription(StompHeaderAccessor headers) {
 		int userId = authentication.requireUser(headers.getUser()).userId();
 		String destination = headers.getDestination();
-		if ("/user/queue/errors".equals(destination) || "/user/queue/chat-ack".equals(destination)) {
+		if ("/user/queue/errors".equals(destination) || "/user/queue/chat-ack".equals(destination)
+				|| ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
 			return;
 		}
 		chatService.requireMember(roomId(ROOM_TOPIC, destination), userId);

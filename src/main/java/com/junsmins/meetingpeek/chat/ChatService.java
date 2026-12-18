@@ -22,6 +22,7 @@ public class ChatService {
 		if (mapper.lockRoomForSend(roomId, userId) == null) {
 			throw forbidden();
 		}
+		requireMember(roomId, userId);
 
 		ChatMessage inserted = mapper.insertMessage(roomId, userId, request);
 		if (inserted != null) {
