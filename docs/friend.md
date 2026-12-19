@@ -1,0 +1,30 @@
+# 친구 API · F-003
+
+[이슈 #8](https://github.com/MeetingPeek/back/issues/8) · [노션 명세](https://app.notion.com/p/43922813cc45807d95d6fedab7218deb)
+
+네 요청 모두 `Authorization: Bearer <accessToken>`을 보냅니다. POST 본문은 JSON입니다. 현재 사용자 ID는 서버가 JWT에서 확인합니다.
+
+## 신청부터 수락까지
+
+1. 지호(5번)가 `POST /api/friend/request`에 `{"loginId":"seoyun"}`을 보냅니다. 상대방의 로그인 아이디를 정확히 입력합니다.
+   - 201 응답 예시 `{"requesterUserId":5,"receiverUserId":8,"status":"PENDING"}`
+2. 서윤(8번)이 `GET /api/friend/request`로 받은 대기 요청을 최신순으로 확인합니다.
+   - 200 응답 예시 `[{"requesterUserId":5,"loginId":"jiho","nickname":"지호","createdAt":"2026-12-19T02:00:00Z"}]`
+3. 서윤이 `POST /api/friend/request/5`에 `{"accept":true}`를 보내면 200과 `{"status":"ACCEPTED"}`가 반환됩니다. 거절할 때는 `{"accept":false}`를 보내며 응답은 `{"status":"REJECTED"}`입니다. 경로의 5는 신청자의 사용자 번호입니다.
+4. `GET /api/friend`는 수락된 상대방만 닉네임, 사용자 번호 순으로 반환합니다. 지호와 서윤 양쪽 목록에 서로가 표시됩니다.
+   - 지호의 200 응답 예시 `[{"userId":8,"loginId":"seoyun","nickname":"서윤"}]`
+
+두 목록 모두 결과가 없으면 `[]`입니다. 거절 후 재신청을 허용합니다. 거절한 요청은 목록에서 사라지고 기존과 같은 방향으로 재신청하면 해당 행을 다시 PENDING으로 바꿉니다.
+
+## 오류 처리
+
+| HTTP | code | 상황 |
+|---|---|---|
+| 400 | INVALID_REQUEST | 본인 신청, 빈 아이디, accept 누락, 잘못된 신청자 번호 |
+| 401 | UNAUTHORIZED | 유효한 로그인 필요 |
+| 404 | USER_NOT_FOUND | 입력한 아이디에 해당하는 활성 회원 없음 |
+| 404 | FRIEND_REQUEST_NOT_FOUND | 현재 사용자가 받은 요청 없음 |
+| 409 | FRIEND_REQUEST_CONFLICT | 이미 친구이거나 어느 한쪽이 신청한 상태 |
+| 409 | FRIEND_REQUEST_ALREADY_PROCESSED | 이미 수락 또는 거절한 요청 |
+
+신청할 때는 두 회원 행을 사용자 번호 순으로 잠근 뒤 양방향 관계를 확인합니다. 수락·거절은 현재 사용자가 받은 PENDING 행에만 적용합니다. 기존 friend 테이블을 사용하며 별도 마이그레이션이 필요하지 않습니다.
