@@ -1,0 +1,149 @@
+package com.junsmins.meetingpeek.auth;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.Base64;
+
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {"CHAT_JWT_SECRET_BASE64=" + AuthTests.KEY, "AUTH_FRONTEND_ORIGIN=http://localhost:5173"})
+@AutoConfigureMockMvc
+@Transactional
+class AuthTests {
+	static final String KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+	static final String BASE = "/api/user";
+	static final String CALLBACK = BASE + "/login/google/callback";
+	static final String FORM = """
+			{"loginId":"auth-test","nickname":"지호","password":"test-pass-1234"}
+			""";
+	@Autowired MockMvc mvc;
+	@Autowired JdbcClient db;
+	@Autowired ObjectMapper json;
+	@MockitoBean GoogleIdentity google;
+
+	private MockHttpSession start() throws Exception {
+		when(google.start(anyString())).thenReturn(URI.create("https://accounts.google.com/"));
+		return (MockHttpSession) mvc.perform(get(BASE + "/login/google")).andExpect(status().isFound())
+				.andReturn().getRequest().getSession(false);
+	}
+
+	private MockHttpSession callback(String sub, String path) throws Exception {
+		var session = start();
+		when(google.exchange("code")).thenReturn(new GoogleIdentity.Identity(sub, "auth@example.org", true));
+		mvc.perform(get(CALLBACK).session(session).param("code", "code").param("state", (String) session.getAttribute("state")))
+				.andExpect(redirectedUrl("http://localhost:5173" + path));
+		return session;
+	}
+
+	private String signup() throws Exception {
+		var session = callback("auth-test-sub", "/signup");
+		var response = mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM))
+				.andExpect(status().isCreated()).andExpect(jsonPath("$.expiresIn").value(900))
+				.andExpect(jsonPath("$.tokenType").value("Bearer")).andReturn().getResponse();
+		return json.readTree(response.getContentAsByteArray()).get("accessToken").asString();
+	}
+
+	@Test
+	void signupLoginLogoutAndWithdraw() throws Exception {
+		String token = signup();
+		var key = new SecretKeySpec(Base64.getDecoder().decode(KEY), "HmacSHA256");
+		var jwt = NimbusJwtDecoder.withSecretKey(key).build().decode(token);
+		assertThat(jwt.getHeaders().get("alg")).isEqualTo("HS256");
+		assertThat(jwt.getSubject()).matches("[1-9][0-9]*");
+		assertThat(jwt.getExpiresAt()).isAfter(Instant.now());
+		String header = "Bearer " + token;
+		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.nickname").value("지호")).andExpect(jsonPath("$.passwordHash").doesNotExist());
+		var login = mvc.perform(post(BASE + "/login").contentType("application/json")
+				.content("{\"loginId\":\"auth-test\",\"password\":\"test-pass-1234\"}"))
+				.andExpect(status().isOk()).andReturn().getResponse();
+		String other = "Bearer " + json.readTree(login.getContentAsByteArray()).get("accessToken").asString();
+		mvc.perform(post(BASE + "/logout").header("Authorization", header)).andExpect(status().isNoContent());
+		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isUnauthorized());
+		mvc.perform(delete(BASE + "/me").header("Authorization", other)).andExpect(status().isNoContent());
+		mvc.perform(get(BASE + "/me").header("Authorization", other)).andExpect(status().isUnauthorized());
+		assertThat(db.sql("SELECT count(*) FROM users WHERE google_sub='auth-test-sub' OR login_id='auth-test'")
+				.query(Integer.class).single()).isZero();
+	}
+
+	@Test
+	void expiredTokenIsRejectedEvenWithinClockSkew() throws Exception {
+		signup();
+		int id = db.sql("SELECT user_id FROM users WHERE google_sub='auth-test-sub'").query(Integer.class).single();
+		var key = new SecretKeySpec(Base64.getDecoder().decode(KEY), "HmacSHA256");
+		var encoder = new NimbusJwtEncoder(new ImmutableSecret<>(key));
+		var claims = JwtClaimsSet.builder().subject(Integer.toString(id)).id("expired")
+				.issuedAt(Instant.now().minusSeconds(901)).expiresAt(Instant.now().minusSeconds(1)).build();
+		String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+				.getTokenValue();
+		mvc.perform(get(BASE + "/me").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void ownerMustTransferBeforeWithdrawal() throws Exception {
+		String header = "Bearer " + signup();
+		db.sql("""
+				INSERT INTO chatting_room (chatting_room_name,owner_id)
+				SELECT 'test', user_id FROM users WHERE google_sub='auth-test-sub'
+				""").update();
+		mvc.perform(delete(BASE + "/me").header("Authorization", header))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("WORKSPACE_OWNER"));
+		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isOk());
+	}
+
+	@Test
+	void googleLoginExchangesOnlyOnce() throws Exception {
+		signup();
+		var session = callback("auth-test-sub", "/auth/callback");
+		mvc.perform(post(BASE + "/login/google/exchange").session(session))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isString());
+		mvc.perform(post(BASE + "/login/google/exchange").session(session)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void invalidStateAndCancellationCreateNoAccount() throws Exception {
+		var session = start();
+		mvc.perform(get(CALLBACK).session(session).param("code","code").param("state","wrong")).andExpect(status().isBadRequest());
+		mvc.perform(get(CALLBACK).session(session).param("state",(String) session.getAttribute("state")))
+				.andExpect(redirectedUrl("http://localhost:5173/login?error=google"));
+		verify(google, never()).exchange(anyString());
+	}
+
+	@Test
+	void failures() throws Exception {
+		mvc.perform(get(BASE + "/me").header("Authorization","Bearer bad")).andExpect(status().isUnauthorized());
+		mvc.perform(post(BASE + "/signup").contentType("application/json").content(FORM))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("SIGNUP_SESSION_INVALID"));
+		mvc.perform(post(BASE + "/login").contentType("application/json").content("{}"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		mvc.perform(post(BASE + "/login").contentType("application/json").content(FORM))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+		signup();
+		var session = callback("another-sub", "/signup");
+		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("LOGIN_ID_ALREADY_EXISTS"));
+	}
+}
