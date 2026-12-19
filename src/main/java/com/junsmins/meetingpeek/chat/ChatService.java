@@ -1,0 +1,70 @@
+package com.junsmins.meetingpeek.chat;
+
+import java.util.List;
+
+import com.junsmins.meetingpeek.common.error.ApiException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ChatService {
+
+	private final ChatMapper mapper;
+
+	public ChatService(ChatMapper mapper) {
+		this.mapper = mapper;
+	}
+
+	@Transactional
+	public SendResult send(int roomId, int userId, ChatSendRequest request) {
+		if (mapper.lockRoomForSend(roomId, userId) == null) {
+			throw forbidden();
+		}
+		requireMember(roomId, userId);
+
+		ChatMessage inserted = mapper.insertMessage(roomId, userId, request);
+		if (inserted != null) {
+			return new SendResult(ChatEvent.from(inserted), true);
+		}
+
+		ChatMessage previous = mapper.findMessage(roomId, userId, request.clientMessageId());
+		if (!previous.content().equals(request.content())) {
+			throw new ApiException(HttpStatus.CONFLICT, "CHAT_CLIENT_MESSAGE_ID_CONFLICT",
+					"같은 전송 ID로 다른 내용을 보낼 수 없습니다.");
+		}
+		return new SendResult(ChatEvent.from(previous), false);
+	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public HistoryPage history(int roomId, int userId, Long before, int limit) {
+		requireMember(roomId, userId);
+		List<ChatMessage> rows = mapper.history(roomId, before, limit + 1);
+		if (rows.size() <= limit) {
+			return new HistoryPage(rows.stream().map(ChatEvent::from).toList(), null);
+		}
+		return new HistoryPage(rows.subList(0, limit).stream().map(ChatEvent::from).toList(),
+				rows.get(limit - 1).messageId());
+	}
+
+	public void requireMember(int roomId, int userId) {
+		if (!isMember(roomId, userId)) {
+			throw forbidden();
+		}
+	}
+
+	public boolean isMember(int roomId, int userId) {
+		return mapper.isMember(roomId, userId);
+	}
+
+	private ApiException forbidden() {
+		return new ApiException(HttpStatus.FORBIDDEN, "CHAT_ACCESS_DENIED", "채팅에 접근할 권한이 없습니다.");
+	}
+
+	public record SendResult(ChatEvent event, boolean created) {
+	}
+
+	public record HistoryPage(List<ChatEvent> messages, Integer nextBefore) {
+	}
+}

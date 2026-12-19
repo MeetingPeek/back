@@ -130,3 +130,15 @@ CREATE TABLE IF NOT EXISTS my_watching_history (
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, meeting_id)
 );
+
+-- 기존 메시지를 유지하면서 새 메시지에 재전송 식별자를 추가한다.
+ALTER TABLE chatting_message ADD COLUMN IF NOT EXISTS client_message_id VARCHAR(100);
+
+CREATE UNIQUE INDEX IF NOT EXISTS chatting_message_client_id_uq
+    ON chatting_message (chatting_room_id, chatting_sender_id, client_message_id);
+CREATE INDEX IF NOT EXISTS chatting_message_history_idx
+    ON chatting_message (chatting_room_id, chat_id);
+CREATE INDEX IF NOT EXISTS work_space_member_user_idx
+    ON work_space_member (user_id, chatting_room_id);
+CREATE INDEX IF NOT EXISTS meeting_workspace_idx
+    ON meeting (chatting_room_id, meeting_id);
