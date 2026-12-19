@@ -15,6 +15,13 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen_at  TIMESTAMPTZ                             -- 마지막 접속 시각 (F-026)
 );
 
+-- 로그아웃한 JWT의 식별자만 만료까지 차단합니다.
+CREATE TABLE IF NOT EXISTS revoked_access_token (
+    token_id VARCHAR(64) PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS revoked_access_token_expiry ON revoked_access_token (expires_at);
+
 -- 친구 (요청자, 수신자 한 쌍에 한 줄)
 CREATE TABLE IF NOT EXISTS friend (
     requester_user_id INT         NOT NULL REFERENCES users (user_id),
