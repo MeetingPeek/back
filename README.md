@@ -2,6 +2,8 @@
 
 Java 21, Spring Boot, MyBatis, PostgreSQL 기반 백엔드입니다. 프로젝트에 포함된 Gradle Wrapper로 실행합니다.
 
+구글 가입과 로그인, JWT 설정 및 프론트 콜백은 [인증 API 연동](docs/auth.md)을 참고하세요.
+
 ## 로컬 실행
 
 Java 21과 Docker Compose가 필요합니다. 저장소를 클론한 뒤 루트 디렉터리에서 실행합니다.
