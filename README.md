@@ -84,6 +84,20 @@ STOMP `CONNECT`와 채팅 HTTP 요청에 로그인 응답의 `Authorization: Bea
 
 프론트는 `/user/queue/chatroom-events`에서 `{type, chatroomId, userId}` 알림을 받아 방 목록이나 멤버 목록을 새로 조회할 수 있습니다. 알림 유형은 `MEMBER_JOINED`, `MEMBER_LEFT`, `OWNER_CHANGED`, `ROOM_DELETED`입니다.
 
+## 워크스페이스 회의
+
+채팅방을 만들 때 같은 `chatroomId`의 워크스페이스가 함께 생성됩니다. 회의 경로에는 이 ID를 사용하고, 요청에 로그인 토큰을 담은 `Authorization: Bearer <accessToken>`을 보냅니다.
+
+| 동작 | 요청 | 본문 | 성공 상태 |
+| --- | --- | --- | --- |
+| 회의 만들기 | `POST /api/chatroom/{chatroomId}/meeting` | `{"title":"주간 회의"}` | 201 |
+| 회의 목록 | `GET /api/chatroom/{chatroomId}/meeting` | | 200 |
+| 회의 상세 | `GET /api/chatroom/{chatroomId}/meeting/{meetingId}` | | 200 |
+| 제목 수정 | `PATCH /api/chatroom/{chatroomId}/meeting/{meetingId}` | `{"title":"수정한 제목"}` | 200 |
+| 회의 삭제 | `DELETE /api/chatroom/{chatroomId}/meeting/{meetingId}` | | 204 |
+
+멤버는 회의를 만들고 조회할 수 있으며, 제목 수정과 삭제는 워크스페이스 방장만 할 수 있습니다. 제목은 최대 150자입니다. 목록은 최근 수정순이며 각 회의는 `meetingId`, `chatroomId`, `title`, `creatorId`, `creatorNickname`, `createdAt`, `updatedAt`, `meetingChatId`를 반환합니다. 생성 응답에는 같은 정보와 초기 `canvas` 객체 `{"elements":[],"seq":0}`가 포함됩니다.
+
 ## 테스트와 종료
 
 ```sh

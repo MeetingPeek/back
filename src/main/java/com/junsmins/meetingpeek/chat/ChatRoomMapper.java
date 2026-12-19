@@ -14,7 +14,6 @@ import org.apache.ibatis.annotations.Update;
 public interface ChatRoomMapper {
 
 	String ROOM_COLUMNS = "r.chatting_room_id, r.chatting_room_name, r.owner_id, r.created_at";
-	String MEETINGS_IN_ROOM = "SELECT meeting_id FROM meeting WHERE chatting_room_id = #{roomId}";
 	String MEMBERS = """
 			SELECT u.user_id, u.nickname, r.owner_id = u.user_id AS owner, wm.joined_at
 			FROM work_space_member wm
@@ -50,6 +49,12 @@ public interface ChatRoomMapper {
 
 	@Select("SELECT chatting_room_id FROM work_space WHERE chatting_room_id = #{roomId} FOR UPDATE")
 	Integer lockWorkspace(int roomId);
+
+	@Select("""
+			SELECT r.owner_id FROM work_space ws JOIN chatting_room r USING (chatting_room_id)
+			WHERE ws.chatting_room_id = #{roomId}
+			""")
+	Integer findWorkspaceOwner(int roomId);
 
 	@Select("SELECT " + ROOM_COLUMNS + " FROM chatting_room r WHERE r.chatting_room_id = #{roomId}")
 	ChatRoom findRoom(int roomId);
@@ -93,30 +98,6 @@ public interface ChatRoomMapper {
 			WHERE invitation_id = #{inviteId}
 			""")
 	void respondToInvite(@Param("inviteId") int inviteId, @Param("userId") int userId, @Param("status") String status);
-
-	@Select(MEETINGS_IN_ROOM + " ORDER BY meeting_id FOR UPDATE")
-	List<Integer> lockMeetings(int roomId);
-
-	@Select("SELECT meeting_id FROM meeting_chat WHERE meeting_id IN (" + MEETINGS_IN_ROOM + ") ORDER BY meeting_id FOR UPDATE")
-	List<Integer> lockMeetingChats(int roomId);
-
-	@Delete("DELETE FROM my_watching_history WHERE meeting_id IN (" + MEETINGS_IN_ROOM + ")")
-	void deleteWatchingHistory(int roomId);
-
-	@Delete("DELETE FROM event WHERE meeting_id IN (" + MEETINGS_IN_ROOM + ")")
-	void deleteEvents(int roomId);
-
-	@Delete("DELETE FROM canvas_element WHERE meeting_id IN (" + MEETINGS_IN_ROOM + ")")
-	void deleteCanvasElements(int roomId);
-
-	@Delete("DELETE FROM meeting_chat_message WHERE meeting_id IN (" + MEETINGS_IN_ROOM + ")")
-	void deleteMeetingMessages(int roomId);
-
-	@Delete("DELETE FROM meeting_chat WHERE meeting_id IN (" + MEETINGS_IN_ROOM + ")")
-	void deleteMeetingChats(int roomId);
-
-	@Delete("DELETE FROM meeting WHERE chatting_room_id = #{roomId}")
-	void deleteMeetings(int roomId);
 
 	@Delete("DELETE FROM chatting_message WHERE chatting_room_id = #{roomId}")
 	void deleteMessages(int roomId);
