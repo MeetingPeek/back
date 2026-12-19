@@ -43,6 +43,45 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 외부 PostgreSQL을 사용한다면 해당 서버에 맞는 [pgvector](https://github.com/pgvector/pgvector)를 설치하고 앱이 접속하는 DB에서 같은 SQL 파일을 실행합니다.
 
+## 워크스페이스 채팅
+
+클라이언트는 WebSocket 연결 하나로 채팅을 주고받습니다. STOMP의 `SEND`는 메시지를 보낼 주소를, `SUBSCRIBE`는 받아볼 주소를 지정합니다. 이전 메시지는 HTTP GET으로 조회합니다.
+
+| 동작 | 주소 |
+| --- | --- |
+| WebSocket 연결 | `ws://localhost:8080/ws` |
+| STOMP 전송 | `/app/chatroom/{chatroomId}/chat` |
+| STOMP 구독 | `/topic/chatroom/{chatroomId}` |
+| 전송 오류 구독 | `/user/queue/errors` |
+| 동일 메시지 재전송 확인 구독 | `/user/queue/chat-ack` |
+| 이전 기록 조회 | `GET /api/chatroom/{chatroomId}/chat?limit=30&before={messageId}` |
+
+STOMP `CONNECT`와 HTTP 기록 조회에 `Authorization: Bearer <accessToken>`을 보냅니다. 현재 검증 설정은 HS256을 사용합니다. `.env`의 `CHAT_JWT_SECRET_BASE64`를 토큰 발급에 쓰는 키와 맞추고, JWT에 숫자 사용자 ID를 문자열로 담은 `sub`와 만료 시각 `exp`를 넣습니다. 키는 Base64로 인코딩한 32바이트 이상이어야 합니다. 프론트의 주소가 `http://localhost:5173`과 다르면 `CHAT_ALLOWED_ORIGIN`을 그 주소로 설정합니다.
+
+전송 본문은 `{"content":"안녕하세요","clientMessageId":"550e8400-e29b-41d4-a716-446655440000"}` 형태입니다. 새 메시지마다 전송 ID를 만들고 같은 메시지를 재시도할 때는 그 ID를 다시 사용합니다. 성공하면 서버가 DB에 저장한 메시지를 `CHAT` 이벤트로 방송합니다. `who`는 JWT에서 확인한 사용자 ID, `at`은 저장 시각, `payload.messageId`는 DB 메시지 ID입니다. 워크스페이스 채팅에서 `seq`와 `el`은 `null`입니다.
+
+기록 응답은 최신순 `messages`와 다음 조회에 사용할 `nextBefore`를 반환합니다. 첫 조회에서는 `before`를 생략합니다. 구독과 기록 조회에서 같은 메시지가 들어올 수 있으므로 화면에서는 `payload.messageId`로 중복을 제거합니다.
+
+### 채팅방과 초대
+
+채팅방을 만들면 같은 ID의 워크스페이스가 생성되고, 요청한 사용자가 방장이 됩니다. 멤버 정원은 방장을 포함해 10명입니다.
+
+| 동작 | 요청 | 본문 |
+| --- | --- | --- |
+| 방 만들기 | `POST /api/chatroom` | `{"name":"우리 팀"}` |
+| 내 방 목록 | `GET /api/chatroom` | |
+| 방과 하위 기록 삭제 | `DELETE /api/chatroom/{chatroomId}` | |
+| 멤버 및 방장 여부 조회 | `GET /api/chatroom/{chatroomId}/member` | |
+| 방 나가기 | `DELETE /api/chatroom/{chatroomId}/member/me` | |
+| 방장 넘기기 | `PATCH /api/chatroom/{chatroomId}/owner` | `{"userId":7}` |
+| 초대 토큰 발급 | `POST /api/chatroom/{chatroomId}/invite` | |
+| 초대 정보 조회 | `GET /api/chatroom/invite/{inviteToken}` | |
+| 초대에 응답 | `POST /api/chatroom/invite/{inviteToken}` | `{"decision":"ACCEPT"}` 또는 `{"decision":"REJECT"}` |
+
+초대 발급 응답의 `inviteToken`을 프론트의 초대 페이지 링크에 넣습니다. 초대는 기본 24시간 동안 유효하며, 한 사람이 입장하거나 거절하면 사용이 끝납니다. 이미 방에 속한 사람이 새 초대를 수락하면 기존 멤버 정보를 반환합니다. 다른 사람을 더 초대할 때는 새 토큰을 발급합니다. 유효 기간은 `CHAT_INVITE_TTL`에 ISO 8601 기간을 지정해 바꿀 수 있습니다. 방장은 방장 권한을 위임한 뒤 나갈 수 있습니다. 나간 사용자가 이미 작성한 메시지는 유지됩니다.
+
+프론트는 `/user/queue/chatroom-events`에서 `{type, chatroomId, userId}` 알림을 받아 방 목록이나 멤버 목록을 새로 조회할 수 있습니다. 알림 유형은 `MEMBER_JOINED`, `MEMBER_LEFT`, `OWNER_CHANGED`, `ROOM_DELETED`입니다.
+
 ## 테스트와 종료
 
 ```sh
