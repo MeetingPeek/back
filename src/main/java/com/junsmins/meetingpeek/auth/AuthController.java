@@ -20,14 +20,14 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/user")
 @CrossOrigin(origins = "${AUTH_FRONTEND_ORIGIN:http://localhost:5173}", allowCredentials = "true")
 class AuthController {
-	private final Accounts accounts;
+	private final AuthService authService;
 	private final GoogleIdentity google;
 	private final AccessTokens tokens;
 	private final String frontend;
 
-	AuthController(Accounts accounts, GoogleIdentity google, AccessTokens tokens,
+	AuthController(AuthService authService, GoogleIdentity google, AccessTokens tokens,
 			@Value("${AUTH_FRONTEND_ORIGIN:http://localhost:5173}") String frontend) {
-		this.accounts = accounts;
+		this.authService = authService;
 		this.google = google;
 		this.tokens = tokens;
 		this.frontend = frontend;
@@ -48,9 +48,9 @@ class AuthController {
 	ResponseEntity<Void> callback(@RequestParam(required = false) String code,
 			@RequestParam(required = false) String state, HttpServletRequest request) {
 		HttpSession session = request.getSession(false);
-		if (session == null || state == null) throw Accounts.invalid();
+		if (session == null || state == null) throw AuthService.invalid();
 		synchronized (session) {
-			if (!state.equals(session.getAttribute("state"))) throw Accounts.invalid();
+			if (!state.equals(session.getAttribute("state"))) throw AuthService.invalid();
 			session.removeAttribute("state");
 		}
 		if (code == null || code.isBlank()) return redirect(URI.create(frontend + "/login?error=google"));
@@ -60,7 +60,7 @@ class AuthController {
 		} catch (ApiException failure) {
 			return redirect(URI.create(frontend + "/login?error=google"));
 		}
-		var account = accounts.google(identity);
+		var account = authService.google(identity);
 		request.changeSessionId();
 		boolean signup = "PENDING".equals(account.status());
 		if (!signup && !"ACTIVE".equals(account.status())) throw AccessTokens.unauthorized();
@@ -81,7 +81,7 @@ class AuthController {
 		synchronized (session) {
 			if (!(session.getAttribute("loginId") instanceof Integer id)) throw AccessTokens.unauthorized();
 			session.removeAttribute("loginId");
-			return token(200, tokens.issue(accounts.profile(id).userId()));
+			return token(200, tokens.issue(authService.profile(id).userId()));
 		}
 	}
 
@@ -92,15 +92,15 @@ class AuthController {
 	@PostMapping("/signup")
 	ResponseEntity<AccessTokens.Token> signup(@Valid @RequestBody Signup body, HttpServletRequest request) {
 		HttpSession session = request.getSession(false);
-		if (session == null || !(session.getAttribute("signupId") instanceof Integer id)) throw Accounts.invalidSession();
-		var result = accounts.signup(id, body.loginId(), body.password(), body.nickname());
+		if (session == null || !(session.getAttribute("signupId") instanceof Integer id)) throw AuthService.invalidSession();
+		var result = authService.signup(id, body.loginId(), body.password(), body.nickname());
 		session.invalidate();
 		return token(201, result);
 	}
 
 	@PostMapping("/login")
 	ResponseEntity<AccessTokens.Token> login(@Valid @RequestBody Login body) {
-		return token(200, accounts.login(body.loginId(), body.password()));
+		return token(200, authService.login(body.loginId(), body.password()));
 	}
 
 	private ResponseEntity<AccessTokens.Token> token(int status, AccessTokens.Token result) {
@@ -108,8 +108,8 @@ class AuthController {
 	}
 
 	@GetMapping("/me")
-	Accounts.Profile me(@RequestHeader(name="Authorization", required=false) String header) {
-		return accounts.profile(tokens.userId(header));
+	UserMapper.Profile me(@RequestHeader(name="Authorization", required=false) String header) {
+		return authService.profile(tokens.userId(header));
 	}
 
 	@PostMapping("/logout")
@@ -122,12 +122,12 @@ class AuthController {
 	@DeleteMapping("/me")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	void withdraw(@RequestHeader(name="Authorization", required=false) String header) {
-		accounts.withdraw(tokens.userId(header));
+		authService.withdraw(tokens.userId(header));
 	}
 
 	@ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
 	ResponseEntity<ApiErrorResponse> invalidBody() {
-		return error(Accounts.invalid());
+		return error(AuthService.invalid());
 	}
 
 	@ExceptionHandler(ApiException.class)

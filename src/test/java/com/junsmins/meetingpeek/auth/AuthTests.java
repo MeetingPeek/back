@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
@@ -40,7 +42,22 @@ class AuthTests {
 			{"loginId":"auth-test","nickname":"지호","password":"test-pass-1234"}
 			""";
 	@Autowired MockMvc mvc;
-	@Autowired JdbcClient db;
+	@Autowired Fixtures fixtures;
+
+	@Mapper
+	interface Fixtures {
+		@Select("SELECT count(*) FROM users WHERE google_sub='auth-test-sub' OR login_id='auth-test'")
+		int remainingAccounts();
+
+		@Select("SELECT user_id FROM users WHERE google_sub='auth-test-sub'")
+		int userId();
+
+		@Insert("""
+				INSERT INTO chatting_room (chatting_room_name,owner_id)
+				SELECT 'test', user_id FROM users WHERE google_sub='auth-test-sub'
+				""")
+		void createOwnedRoom();
+	}
 	@Autowired ObjectMapper json;
 	@MockitoBean GoogleIdentity google;
 
@@ -85,14 +102,13 @@ class AuthTests {
 		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isUnauthorized());
 		mvc.perform(delete(BASE + "/me").header("Authorization", other)).andExpect(status().isNoContent());
 		mvc.perform(get(BASE + "/me").header("Authorization", other)).andExpect(status().isUnauthorized());
-		assertThat(db.sql("SELECT count(*) FROM users WHERE google_sub='auth-test-sub' OR login_id='auth-test'")
-				.query(Integer.class).single()).isZero();
+		assertThat(fixtures.remainingAccounts()).isZero();
 	}
 
 	@Test
 	void expiredTokenIsRejectedEvenWithinClockSkew() throws Exception {
 		signup();
-		int id = db.sql("SELECT user_id FROM users WHERE google_sub='auth-test-sub'").query(Integer.class).single();
+		int id = fixtures.userId();
 		var key = new SecretKeySpec(Base64.getDecoder().decode(KEY), "HmacSHA256");
 		var encoder = new NimbusJwtEncoder(new ImmutableSecret<>(key));
 		var claims = JwtClaimsSet.builder().subject(Integer.toString(id)).id("expired")
@@ -105,10 +121,7 @@ class AuthTests {
 	@Test
 	void ownerMustTransferBeforeWithdrawal() throws Exception {
 		String header = "Bearer " + signup();
-		db.sql("""
-				INSERT INTO chatting_room (chatting_room_name,owner_id)
-				SELECT 'test', user_id FROM users WHERE google_sub='auth-test-sub'
-				""").update();
+		fixtures.createOwnedRoom();
 		mvc.perform(delete(BASE + "/me").header("Authorization", header))
 				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("WORKSPACE_OWNER"));
 		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isOk());

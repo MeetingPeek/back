@@ -3,8 +3,6 @@ package com.junsmins.meetingpeek.auth;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
-import java.sql.Timestamp;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
@@ -17,13 +15,13 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class AccessTokens {
-	private final JdbcClient db;
+	private final TokenMapper tokenMapper;
 	private static final long TTL = 900;
 	private final JwtEncoder encoder;
 	private final JwtDecoder decoder;
 
-	AccessTokens(@Value("${CHAT_JWT_SECRET_BASE64:}") String secret, JdbcClient db) {
-		this.db = db;
+	AccessTokens(@Value("${CHAT_JWT_SECRET_BASE64:}") String secret, TokenMapper tokenMapper) {
+		this.tokenMapper = tokenMapper;
 		if (secret.isBlank()) {
 			encoder = null;
 			decoder = null;
@@ -53,9 +51,8 @@ public class AccessTokens {
 
 	void revoke(String header) {
 		var jwt = verify(header);
-		db.sql("DELETE FROM revoked_access_token WHERE expires_at <= now()").update();
-		db.sql("INSERT INTO revoked_access_token VALUES (?, ?) ON CONFLICT DO NOTHING")
-				.params(jwt.getId(), Timestamp.from(jwt.getExpiresAt())).update();
+		tokenMapper.deleteExpired();
+		tokenMapper.revoke(jwt.getId(), jwt.getExpiresAt());
 	}
 
 	public Jwt verify(String header) {
@@ -65,10 +62,7 @@ public class AccessTokens {
 			Jwt jwt = decoder.decode(header.substring(7));
 			int id = Integer.parseInt(jwt.getSubject());
 			if (id > 0 && jwt.getId() != null && jwt.getExpiresAt() != null && Instant.now().isBefore(jwt.getExpiresAt())
-					&& db.sql("""
-						SELECT EXISTS (SELECT 1 FROM users WHERE user_id=? AND status='ACTIVE'
-						AND NOT EXISTS (SELECT 1 FROM revoked_access_token WHERE token_id=?))
-						""").params(id, jwt.getId()).query(Boolean.class).single()) return jwt;
+					&& tokenMapper.isUsable(id, jwt.getId())) return jwt;
 		} catch (JwtException | NumberFormatException ignored) {
 			// Do not expose token parsing details.
 		}

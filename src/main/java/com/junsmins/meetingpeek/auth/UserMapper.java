@@ -1,0 +1,69 @@
+package com.junsmins.meetingpeek.auth;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface UserMapper {
+
+	record Profile(int userId, String loginId, String nickname) {}
+	record GoogleAccount(int userId, String status) {}
+	record Login(int userId, String passwordHash) {}
+
+	@Select(value = """
+			INSERT INTO users (google_sub, email) VALUES (#{sub}, #{email})
+			ON CONFLICT (google_sub) DO UPDATE SET email = EXCLUDED.email
+			RETURNING user_id, status
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	GoogleAccount upsertGoogleAccount(@Param("sub") String sub, @Param("email") String email);
+
+	@Update("""
+			UPDATE users SET login_id=#{loginId}, password_hash=#{passwordHash}, nickname=#{nickname}, status='ACTIVE'
+			WHERE user_id=#{userId} AND status='PENDING'
+			""")
+	int activate(@Param("userId") int userId, @Param("loginId") String loginId,
+			@Param("passwordHash") String passwordHash, @Param("nickname") String nickname);
+
+	@Select("SELECT user_id, password_hash FROM users WHERE login_id=#{loginId} AND status='ACTIVE'")
+	Optional<Login> findLogin(@Param("loginId") String loginId);
+
+	@Select("SELECT user_id, login_id, nickname FROM users WHERE user_id=#{userId} AND status='ACTIVE'")
+	Optional<Profile> findProfile(@Param("userId") int userId);
+
+	@Select("""
+			SELECT chatting_room_id FROM work_space WHERE chatting_room_id IN
+			(SELECT chatting_room_id FROM work_space_member WHERE user_id=#{userId})
+			ORDER BY chatting_room_id FOR UPDATE
+			""")
+	List<Integer> lockWorkspaces(@Param("userId") int userId);
+
+	@Select("SELECT EXISTS (SELECT 1 FROM chatting_room WHERE owner_id=#{userId})")
+	boolean ownsRoom(@Param("userId") int userId);
+
+	@Update("""
+			UPDATE users SET nickname=NULL, login_id=NULL, password_hash=NULL, email=NULL,
+			google_sub=#{replacementSub}, status='WITHDRAWN', last_seen_at=NULL
+			WHERE user_id=#{userId} AND status='ACTIVE'
+			""")
+	int anonymize(@Param("userId") int userId, @Param("replacementSub") String replacementSub);
+
+	@Delete("DELETE FROM friend WHERE requester_user_id=#{userId} OR receiver_user_id=#{userId}")
+	void deleteFriendships(@Param("userId") int userId);
+
+	@Delete("DELETE FROM work_space_member WHERE user_id=#{userId}")
+	void deleteMemberships(@Param("userId") int userId);
+
+	@Delete("DELETE FROM chatting_room_invitation WHERE requester_user_id=#{userId} AND status='PENDING'")
+	void deletePendingInvites(@Param("userId") int userId);
+
+	@Delete("DELETE FROM my_watching_history WHERE user_id=#{userId}")
+	void deleteWatchingHistory(@Param("userId") int userId);
+}
