@@ -1,3 +1,11 @@
+server:
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        name: signupSession
+        http-only: true
+        same-site: lax
 spring:
   application:
     name: meetingpeek
