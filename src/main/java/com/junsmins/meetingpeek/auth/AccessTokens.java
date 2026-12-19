@@ -20,7 +20,7 @@ public class AccessTokens {
 	private final JwtEncoder encoder;
 	private final JwtDecoder decoder;
 
-	AccessTokens(@Value("${CHAT_JWT_SECRET_BASE64:}") String secret, TokenMapper tokenMapper) {
+	AccessTokens(@Value("${meetingpeek.chat.jwt-secret-base64}") String secret, TokenMapper tokenMapper) {
 		this.tokenMapper = tokenMapper;
 		if (secret.isBlank()) {
 			encoder = null;
@@ -61,12 +61,17 @@ public class AccessTokens {
 		try {
 			Jwt jwt = decoder.decode(header.substring(7));
 			int id = Integer.parseInt(jwt.getSubject());
-			if (id > 0 && jwt.getId() != null && jwt.getExpiresAt() != null && Instant.now().isBefore(jwt.getExpiresAt())
-					&& tokenMapper.isUsable(id, jwt.getId())) return jwt;
+			if (isUsable(id, jwt.getId(), jwt.getExpiresAt())) return jwt;
 		} catch (JwtException | NumberFormatException ignored) {
 			// Do not expose token parsing details.
 		}
 		throw unauthorized();
+	}
+
+	// 서명을 검증한 세션도 연결 중 로그아웃하거나 탈퇴할 수 있다.
+	public boolean isUsable(int userId, String tokenId, Instant expiresAt) {
+		return userId > 0 && tokenId != null && !tokenId.isBlank() && expiresAt != null
+				&& Instant.now().isBefore(expiresAt) && tokenMapper.isUsable(userId, tokenId);
 	}
 
 	static ApiException unauthorized() {

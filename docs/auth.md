@@ -8,7 +8,7 @@ Java 21과 PostgreSQL을 준비하고 back/.env에 .env.example의 설정을 반
 
 - Google Cloud의 웹 애플리케이션 OAuth 클라이언트에 리디렉션 URI `http://localhost:8080/api/user/login/google/callback`을 등록합니다. GOOGLE_REDIRECT_URI가 정확히 일치해야 합니다. GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 설정합니다.
 - AUTH_FRONTEND_ORIGIN 기본값은 `http://localhost:5173`입니다. 경로나 마지막 슬래시 없이 설정합니다. 개발 중 브라우저에서는 프론트와 서버 모두 localhost를 사용합니다.
-- CHAT_JWT_SECRET_BASE64는 #5 채팅 검증기와 같은 키입니다. 로컬에서 새 키가 필요하면 `openssl rand -base64 32` 결과를 .env에 저장합니다. 키가 없으면 토큰을 발급하지 않습니다.
+- CHAT_JWT_SECRET_BASE64는 인증과 채팅에서 함께 사용합니다. 로컬에서 새 키가 필요하면 `openssl rand -base64 32` 결과를 .env에 저장합니다. 키가 없으면 토큰을 발급하지 않습니다.
 - 서버를 back에서 `./gradlew bootRun`으로 실행합니다. 실제 Google 로그인을 확인할 때는 등록된 테스트 계정을 사용합니다. [Google 웹 서버 OAuth 안내](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 ## 프론트 연동 순서
@@ -39,5 +39,5 @@ Java 21과 PostgreSQL을 준비하고 back/.env에 .env.example의 설정을 반
 - Google 콜백과 일회용 교환 경로, 세션 제한 시간, 방장 탈퇴 정책은 노션의 미정 항목에 대한 구현안입니다.
 - users 상태는 PENDING → ACTIVE → WITHDRAWN입니다. 방장은 위임 또는 방 삭제 후 탈퇴합니다. 탈퇴하면 개인 정보를 비우고 구글 연결을 해제하며 친구, 멤버십, 발급한 미사용 초대, 읽기 위치를 정리합니다. 작성 기록은 유지합니다. 탈퇴한 계정은 작성자 표시 시 별도로 처리해야 합니다.
 - JWT는 HS256, 문자열 sub(사용자 ID), iat, exp, jti를 사용합니다. 로그아웃하면 해당 jti를 revoked_access_token에 기록해 해당 토큰만 거부하고 이후 로그아웃 시 만료된 행을 정리합니다.
-- #5는 별도 검증기를 사용합니다. 동일한 키로 서명과 만료를 검증할 수 있지만 로그아웃 차단은 별도 연동이 필요합니다. 채팅 HTTP와 STOMP CONNECT에서 AccessTokens.verify를 사용하고, 연결 중인 세션도 jti 폐기 시 종료하거나 송수신 시 폐기 여부를 확인해야 합니다.
-- 자동 테스트는 PostgreSQL을 사용하며 GoogleIdentity 경계만 모의 처리합니다. 실제 Google 인증과 브라우저 쿠키, #5 소켓은 통합 환경에서 별도로 확인합니다.
+- 채팅 HTTP와 STOMP CONNECT는 AccessTokens.verify를 사용합니다. 기존 소켓은 사용자 ID, jti, 만료 시각으로 구독·전송·수신 시점에 계정과 토큰 상태를 확인합니다. 폐기된 세션에는 메시지를 전달하지 않습니다. 로그아웃 시 프론트에서도 해당 소켓을 닫아 주세요.
+- AuthTests는 구글 응답을 모의 처리합니다. ChatLoginTests는 테스트 회원으로 실제 HTTP 로그인과 WebSocket 연결, 로그아웃 후 송수신 차단을 검증합니다. 실제 Google 인증과 브라우저 쿠키는 별도로 확인합니다.

@@ -58,7 +58,7 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 | 동일 메시지 재전송 확인 구독 | `/user/queue/chat-ack` |
 | 이전 기록 조회 | `GET /api/chatroom/{chatroomId}/chat?limit=30&before={messageId}` |
 
-STOMP `CONNECT`와 HTTP 기록 조회에 `Authorization: Bearer <accessToken>`을 보냅니다. 현재 검증 설정은 HS256을 사용합니다. `.env`의 `CHAT_JWT_SECRET_BASE64`를 토큰 발급에 쓰는 키와 맞추고, JWT에 숫자 사용자 ID를 문자열로 담은 `sub`와 만료 시각 `exp`를 넣습니다. 키는 Base64로 인코딩한 32바이트 이상이어야 합니다. 프론트의 주소가 `http://localhost:5173`과 다르면 `CHAT_ALLOWED_ORIGIN`을 그 주소로 설정합니다.
+STOMP `CONNECT`와 채팅 HTTP 요청에 로그인 응답의 `Authorization: Bearer <accessToken>`을 보냅니다. 인증과 채팅은 HS256 서명, 사용자 ID(`sub`), 만료 시각(`exp`), 토큰 ID(`jti`)를 함께 검증합니다. `.env`의 `CHAT_JWT_SECRET_BASE64`에는 최소 32바이트의 키를 Base64로 인코딩해 설정합니다. 프론트의 주소가 `http://localhost:5173`과 다르면 `CHAT_ALLOWED_ORIGIN`을 그 주소로 설정합니다.
 
 전송 본문은 `{"content":"안녕하세요","clientMessageId":"550e8400-e29b-41d4-a716-446655440000"}` 형태입니다. 새 메시지마다 전송 ID를 만들고 같은 메시지를 재시도할 때는 그 ID를 다시 사용합니다. 성공하면 서버가 DB에 저장한 메시지를 `CHAT` 이벤트로 방송합니다. `who`는 JWT에서 확인한 사용자 ID, `at`은 저장 시각, `payload.messageId`는 DB 메시지 ID입니다. 워크스페이스 채팅에서 `seq`와 `el`은 `null`입니다.
 
