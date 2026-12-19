@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
+import com.junsmins.meetingpeek.meeting.MeetingMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -28,13 +29,15 @@ public class ChatRoomService {
 	private static final Pattern INVITE_TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
 
 	private final ChatRoomMapper rooms;
+	private final MeetingMapper meetings;
 	private final ChatService chat;
 	private final ApplicationEventPublisher events;
 	private final Duration inviteTtl;
 
-	public ChatRoomService(ChatRoomMapper rooms, ChatService chat, ApplicationEventPublisher events,
+	public ChatRoomService(ChatRoomMapper rooms, MeetingMapper meetings, ChatService chat, ApplicationEventPublisher events,
 			@Value("${meetingpeek.chat.invite-ttl:PT24H}") String inviteTtl) {
 		this.rooms = rooms;
+		this.meetings = meetings;
 		this.chat = chat;
 		this.events = events;
 		this.inviteTtl = Duration.parse(inviteTtl);
@@ -98,15 +101,7 @@ public class ChatRoomService {
 		requireOwner(room, userId);
 		List<ChatRoom.Member> members = rooms.listMembers(roomId);
 
-		// 회의와 회의 채팅방을 잠근 뒤 자식 테이블부터 삭제한다.
-		rooms.lockMeetings(roomId);
-		rooms.lockMeetingChats(roomId);
-		rooms.deleteWatchingHistory(roomId);
-		rooms.deleteEvents(roomId);
-		rooms.deleteCanvasElements(roomId);
-		rooms.deleteMeetingMessages(roomId);
-		rooms.deleteMeetingChats(roomId);
-		rooms.deleteMeetings(roomId);
+		meetings.deleteWithRecords(roomId, null);
 		rooms.deleteMessages(roomId);
 		rooms.deleteInvitations(roomId);
 		rooms.deleteMembers(roomId);
