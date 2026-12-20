@@ -1,0 +1,209 @@
+package com.junsmins.meetingpeek.auth;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import com.junsmins.meetingpeek.chat.ChatRoomService;
+import com.junsmins.meetingpeek.common.error.ApiException;
+import com.junsmins.meetingpeek.event.MeetingEvent;
+import com.junsmins.meetingpeek.event.MeetingEventLog;
+import com.junsmins.meetingpeek.meeting.MeetingService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = "CHAT_JWT_SECRET_BASE64=" + AuthTests.KEY)
+@AutoConfigureMockMvc
+@Import(MeetingEventTests.Deliveries.class)
+class MeetingEventTests {
+	@Autowired MeetingEventLog log;
+	@Autowired MeetingService meetings;
+	@Autowired ChatRoomService rooms;
+	@Autowired AccessTokens tokens;
+	@Autowired JdbcTemplate db;
+	@Autowired MockMvc mvc;
+	@Autowired TransactionTemplate transaction;
+	@Autowired Deliveries deliveries;
+
+	static class Deliveries {
+		final List<MeetingEventLog.Appended> committed = java.util.Collections.synchronizedList(new ArrayList<>());
+
+		@TransactionalEventListener
+		public void onCommit(MeetingEventLog.Appended appended) {
+			committed.add(appended);
+		}
+	}
+
+	private int user, stranger, room, meeting;
+	private String header;
+
+	private int user() {
+		return db.queryForObject("INSERT INTO users(nickname, google_sub, status) VALUES ('참여자', ?, 'ACTIVE') RETURNING user_id",
+				Integer.class, UUID.randomUUID().toString());
+	}
+
+	@BeforeEach
+	void setup() {
+		deliveries.committed.clear();
+		user = user();
+		stranger = user();
+		header = "Bearer " + tokens.issue(user).accessToken();
+		room = rooms.create(user, "이벤트 테스트").chatroomId();
+		meeting = meetings.create(room, user, "회의").meeting().meetingId();
+	}
+
+	@AfterEach
+	void cleanup() {
+		if (room != 0) rooms.delete(room, user);
+		db.update("DELETE FROM users WHERE user_id IN (?, ?)", user, stranger);
+	}
+
+	private int message(int id) {
+		return db.queryForObject("""
+				INSERT INTO meeting_chat_message(meeting_id, meeting_chat_sender_id, content)
+				VALUES (?, ?, '왼쪽으로 옮길까요?') RETURNING meeting_chat_id
+				""", Integer.class, id, user);
+	}
+
+	private int stroke() {
+		return db.queryForObject("""
+				INSERT INTO canvas_element(meeting_id, type, data)
+				VALUES (?, 'stroke', '{"x":20,"points":[[0,0],[4,9]]}') RETURNING element_id
+				""", Integer.class, meeting);
+	}
+
+	private void move(int id) {
+		db.update("UPDATE canvas_element SET data=jsonb_set(data,'{x}','5'), version=version+1 WHERE element_id=?", id);
+	}
+
+	private static final String EVENTS = "/api/meetings/{id}/events";
+
+	@Test
+	void replayKeepsOldValuesAndReturnsOnlyTheRequestedRange() throws Exception {
+		var created = log.createElement(meeting, user, this::stroke);
+		int el = created.el();
+		var chat = log.chat(meeting, user, () -> message(meeting));
+		log.changeElement(meeting, user, el, () -> move(el));
+		log.changeElement(meeting, user, el, () -> db.update(
+				"UPDATE canvas_element SET deleted_at=now() WHERE element_id=?", el));
+		var page = log.history(meeting, user, 0, null, 100);
+		assertThat(page.items()).extracting(MeetingEvent::type)
+				.containsExactly("ELEMENT_CREATE", "CHAT", "ELEMENT_UPDATE", "ELEMENT_DELETE");
+		assertThat(page.items().getFirst()).isEqualTo(created);
+		assertThat(page.items().getFirst().payload().at("/data/x").asInt()).isEqualTo(20);
+		assertThat(page.items().getFirst().payload().at("/data/points/1/1").asInt()).isEqualTo(9);
+		assertThat(page.items().get(3).payload().at("/before/data/x").asInt()).isEqualTo(5);
+		assertThatThrownBy(() -> log.changeElement(meeting, user, el, () -> move(el)))
+				.isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_DELETED"));
+
+		mvc.perform(get(EVENTS, meeting).header("Authorization", header).param("after", "1")
+						.param("until", "3").param("limit", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+				.andExpect(jsonPath("$.items[0].seq").value(2)).andExpect(jsonPath("$.items[0].type").value("CHAT"))
+				.andExpect(jsonPath("$.items[0].payload.messageId").value(chat.payload().get("messageId").asInt()))
+				.andExpect(jsonPath("$.items[0].payload.content").value("왼쪽으로 옮길까요?"))
+				.andExpect(jsonPath("$.items[0].who").value(user)).andExpect(jsonPath("$.items[0].at").isString())
+				.andExpect(jsonPath("$.nextAfter").value(2)).andExpect(jsonPath("$.hasMore").value(true));
+		mvc.perform(get(EVENTS, meeting).header("Authorization", header).param("after", "2").param("until", "3"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+				.andExpect(jsonPath("$.items[0].el").value(el)).andExpect(jsonPath("$.items[0].payload.data.x").value(5))
+				.andExpect(jsonPath("$.items[0].payload.data.points").doesNotExist())
+				.andExpect(jsonPath("$.items[0].payload.before.data.x").value(20))
+				.andExpect(jsonPath("$.nextAfter").value(3)).andExpect(jsonPath("$.hasMore").value(false));
+		mvc.perform(get(EVENTS, meeting).header("Authorization", header).param("after", "4"))
+				.andExpect(status().isOk()).andExpect(content().json("{\"items\":[],\"nextAfter\":4,\"hasMore\":false}"));
+		assertThat(deliveries.committed).hasSize(4);
+		mvc.perform(get(EVENTS, meeting).header("Authorization", header))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(4))
+				.andExpect(jsonPath("$.items[0].payload.type").value("STROKE"))
+				.andExpect(jsonPath("$.items[3].payload.before.data.x").value(5));
+	}
+
+	@Test
+	void rejectsInvalidRangesAndUnauthorizedAccess() throws Exception {
+		mvc.perform(get(EVENTS, meeting)).andExpect(status().isUnauthorized());
+		mvc.perform(get(EVENTS, meeting).header("Authorization", "Bearer " + tokens.issue(stranger).accessToken()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		assertThatThrownBy(() -> log.createElement(meeting, stranger, this::stroke)).isInstanceOf(ApiException.class);
+		assertThat(db.queryForObject("SELECT count(*) FROM canvas_element WHERE meeting_id=?", Integer.class, meeting)).isZero();
+		for (String query : List.of("after=-1", "after=5&until=4", "until=bad", "limit=0", "limit=101")) {
+			mvc.perform(get(EVENTS + "?" + query, meeting).header("Authorization", header))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		meetings.delete(room, meeting, user);
+		mvc.perform(get(EVENTS, meeting).header("Authorization", header))
+				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+	}
+
+	@Test
+	void failedTransactionDoesNotPublishOrConsumeASequenceAndChatRetryIsIdempotent() {
+		transaction.executeWithoutResult(tx -> {
+			log.createElement(meeting, user, this::stroke);
+			assertThat(deliveries.committed).isEmpty();
+			tx.setRollbackOnly();
+		});
+		assertThat(db.queryForObject("SELECT count(*) FROM canvas_element WHERE meeting_id=?", Integer.class, meeting)).isZero();
+		int other = meetings.create(room, user, "다른 회의").meeting().meetingId();
+		assertThatThrownBy(() -> log.chat(meeting, user, () -> message(other))).isInstanceOf(ApiException.class);
+		assertThat(db.queryForObject("SELECT count(*) FROM meeting_chat_message WHERE meeting_id=?", Integer.class, other)).isZero();
+		var chat = log.chat(meeting, user, () -> message(meeting));
+		assertThat(chat.seq()).isOne();
+		assertThat(log.chat(meeting, user, () -> chat.payload().get("messageId").asInt())).isEqualTo(chat);
+		assertThat(deliveries.committed).hasSize(1);
+		assertThat(log.chat(other, user, () -> message(other)).seq()).isOne();
+		assertThat(log.history(meeting, user, 0, null, 100).items()).containsExactly(chat);
+	}
+
+	@Test
+	void rejectedDuplicateCreationRollsBackTheWriterAndDoesNotNotify() {
+		int id = log.createElement(meeting, user, this::stroke).el();
+		// 원본을 변경한 뒤 같은 요소의 생성 이벤트를 또 쓰면 DB의 고유 제약에서 실패한다.
+		assertThatThrownBy(() -> log.createElement(meeting, user, () -> {
+			db.update("UPDATE canvas_element SET data='{}' WHERE element_id=?", id);
+			return id;
+		})).isInstanceOf(DuplicateKeyException.class);
+		assertThat(db.queryForObject("SELECT data->>'x' FROM canvas_element WHERE element_id=?", String.class, id))
+				.isEqualTo("20");
+		assertThat(deliveries.committed).hasSize(1);
+		assertThat(log.chat(meeting, user, () -> message(meeting)).seq()).isEqualTo(2);
+	}
+
+	@Test
+	void simultaneousChatAndPenShareOneGaplessSequence() throws Exception {
+		var start = new CyclicBarrier(2);
+		try (var pool = Executors.newFixedThreadPool(2)) {
+			for (int i = 0; i < 10; i++) {
+				var chat = pool.submit(() -> {
+					start.await(5, TimeUnit.SECONDS);
+					return log.chat(meeting, user, () -> message(meeting));
+				});
+				var pen = pool.submit(() -> {
+					start.await(5, TimeUnit.SECONDS);
+					return log.createElement(meeting, user, this::stroke);
+				});
+				assertThat(List.of(chat.get(10, TimeUnit.SECONDS).seq(), pen.get(10, TimeUnit.SECONDS).seq()))
+						.containsExactlyInAnyOrder(2L * i + 1, 2L * i + 2);
+			}
+		}
+		assertThat(log.history(meeting, user, 0, null, 100).items()).hasSize(20);
+		assertThat(deliveries.committed).hasSize(20);
+	}
+}
