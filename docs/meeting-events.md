@@ -28,6 +28,25 @@ Authorization: Bearer <accessToken>
 - 위 예시에서 2번까지 적용하면 메모의 x는 10이고, 3번까지 적용하면 50이다. CHAT도 순번에 포함하며 화면 요소는 바꾸지 않는다. 재접속 시 마지막 연속 순번 이후를 요청하고 실시간 수신분과 합쳐 회의별 seq 순으로 한 번만 적용한다.
 - 잘못된 범위는 400 INVALID_REQUEST, 미인증은 401 UNAUTHORIZED, 활성 멤버가 아니면 403 FORBIDDEN, 없는 회의는 404 NOT_FOUND다.
 
+## 회의 채팅 STOMP
+
+`/ws`에서 `CONNECT`의 `Authorization` 헤더에 `Bearer <accessToken>`을 넣는다.
+
+| 프레임 | 목적지 | 데이터 |
+| --- | --- | --- |
+| SUBSCRIBE | `/topic/meetings/{meetingId}/events` | 커밋된 회의 이벤트. 조회 API의 `items` 원소와 동일하다. |
+| SUBSCRIBE | `/user/queue/meeting-chat-ack` | 보내는 세션에만 `{ meetingId, clientMessageId, event }`를 응답한다. |
+| SUBSCRIBE | `/user/queue/errors` | 전송 오류의 `{ code, message }`를 응답한다. |
+| SEND | `/app/meetings/{meetingId}/chat` | `content-type:application/json`과 채팅 본문을 보낸다. |
+
+```json
+{"content":"오른쪽으로 옮길까요?","clientMessageId":"6f863b7b-68aa-4cc3-8358-a0a8d5c58cd3"}
+```
+
+본문은 최대 4,000자이고 전송 ID는 최대 100자다. 회의별로 같은 발신자가 같은 ID와 내용으로 재전송하면 기존 이벤트로 응답한다. ID가 같고 내용이 다르면 `CHAT_CLIENT_MESSAGE_ID_CONFLICT`를 반환한다. 구독, 전송, 실시간 수신에는 활성 워크스페이스 멤버 권한이 필요하다.
+
+회의 이벤트 중 `CHAT`을 채팅에 표시한다. 방송, 전송 응답, 조회 결과에 같은 이벤트가 포함될 수 있으므로 회의 ID와 `seq`로 중복을 제거한다. 재접속할 때는 회의 토픽을 다시 구독하고 마지막 연속 순번부터 조회한다.
+
 ## 채팅과 캔버스 저장을 연결하는 방법
 
 Spring 빈 `MeetingEventLog`를 주입받는다. 아래 람다 안의 저장 함수는 각 도메인에서 구현한다. userId는 인증한 사용자 번호를 사용한다. 요청자가 seq, who, at을 보내서 정할 수 없다.
