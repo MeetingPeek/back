@@ -44,9 +44,37 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 - 글자 크기는 12~72, 정렬은 left, center, right다. 색상은 이름으로 저장한다. 배경은 yellow, blue, green, pink, white, none, 글자는 ink, white, yellow, blue, green, pink를 지원한다.
 - 조회 시 소문자 종류도 대문자로 변환하고 기존 회의 테스트에 쓰인 NOTE는 MEMO로 읽는다. 화면에서 fromRow를 재사용할 때는 elementId를 element_id로, type을 소문자로 바꾼다. 화면 내부 ID는 문자열로 맞춘다.
 
-## 후속 실시간 연동 설계안
+## 실시간 연동 · #14
 
-이번 조회 API는 저장된 상태만 읽는다. 아래 내용은 전송·저장 구현 전 협의 사항이다.
+기존 /ws 연결에서 STOMP CONNECT에 Authorization 헤더를 보낸다. 회의 34를 기준으로 아래 채널을 사용한다.
+
+| 동작 | 주소 | 용도 |
+| --- | --- | --- |
+| SUBSCRIBE | /topic/meeting/34 | 채팅과 확정 편집의 [공통 이벤트](meeting-events.md) |
+| SUBSCRIBE | /user/queue/canvas-ack | 전송 세션의 성공·실패 응답 |
+| SUBSCRIBE | /user/queue/errors | 본문 변환 오류 및 미리보기 오류 |
+| SEND | /app/meeting/34/element | 아래 확정 작업 중 하나 |
+| SEND / SUBSCRIBE | /app/meeting/34/preview → /topic/meeting/34/preview | 저장하지 않는 커서와 펜 |
+
+```jsonl
+{"type":"ELEMENT_CREATE","clientOperationId":"a1","elementType":"MEMO","data":{"text":"안건"}}
+{"type":"ELEMENT_UPDATE","clientOperationId":"a2","elementId":7,"data":{"x":20}}
+{"type":"ELEMENT_DELETE","clientOperationId":"a3","elementId":7}
+```
+
+- 생성 결과의 event.el이 실제 elementId다. 생성 확인 후 수정·삭제한다. 같은 속성은 서버 순번이 늦은 값으로 덮고 나머지는 유지한다.
+- 응답은 {meetingId, clientOperationId, event, error}다. 성공 시 event를 방송과 같은 sync.receive에 넣고 seq로 중복을 걸러낸다. 실패 시 error.code와 error.message를 확인한다. 삭제된 요소는 ERR_ELEMENT_DELETED다. STOMP에서는 HTTP 상태 대신 오류 코드를 쓴다.
+- clientOperationId는 영문·숫자·밑줄·하이픈 1~100자다. 같은 회의·사용자의 동일 요청 재시도는 기존 결과만 돌려준다. 같은 키로 내용을 바꾸면 ERR_OPERATION_REUSED다. 미확인 작업은 재연결 후 같은 키와 본문으로 다시 보낸다.
+
+```jsonl
+{"type":"CURSOR","points":[[100,80]]}
+{"type":"STROKE_PREVIEW","strokeId":"p1","chunk":0,"points":[[100,80],[105,84]]}
+{"type":"STROKE_CANCEL","strokeId":"p1"}
+```
+
+미리보기는 서버가 who를 붙인다. 캔버스 절대좌표를 한 묶음에 최대 64점씩 보내고, 완료 시 같은 strokeId를 clientOperationId로 사용해 상대좌표 STROKE를 생성한다. 확정 이벤트의 who와 payload.clientOperationId로 임시 선을 제거한다. 취소할 때만 STROKE_CANCEL을 보낸다. 최종 획은 최대 2,000점, 글은 10,000자, STOMP 프레임은 128 KiB 이하다.
+
+## 화면 동기화 및 복기
 
 - 회의 채널을 먼저 구독하고 조회 중 도착한 이벤트를 보관한다. 기준이 80이면 순번 80 이하를 무시하고 81부터 차례로 적용한다. 채팅도 순번을 전진시킨다. 중간에 비면 누락된 이벤트부터 조회한다.
 - 확정 조작은 요소 변경과 회의 이벤트를 한 트랜잭션에 기록하고 커밋 후 전파한다. UUID를 요청 대조용으로 쓸 경우 재전송에는 같은 값을 사용하고 영구 요소 ID와 분리한다.
