@@ -40,10 +40,19 @@ public class MeetingEventLog {
 		if (after < 0 || end < after || limit < 1 || limit > 100) {
 			throw invalid();
 		}
-		requireMember(mapper.workspace(meetingId), userId);
+		requireMember(meetingId, userId);
 		var rows = mapper.range(meetingId, after, end, limit + 1);
 		var items = rows.stream().limit(limit).map(this::event).toList();
 		return new Page(items, items.isEmpty() ? after : items.getLast().seq(), rows.size() > limit);
+	}
+
+	public void requireMember(int meetingId, int userId) {
+		requireWorkspaceMember(mapper.workspace(meetingId), userId);
+	}
+
+	public boolean isMember(int meetingId, int userId) {
+		Integer roomId = mapper.workspace(meetingId);
+		return roomId != null && chat.isMember(roomId, userId);
 	}
 
 	// 저장 콜백은 같은 트랜잭션에서 실행하고, 재전송이면 기존 메시지 ID를 돌려준다.
@@ -124,11 +133,11 @@ public class MeetingEventLog {
 	}
 
 	private void lock(int meetingId, int userId) {
-		requireMember(mapper.lockWorkspace(meetingId), userId);
+		requireWorkspaceMember(mapper.lockWorkspace(meetingId), userId);
 		if (mapper.lockMeeting(meetingId) == null) throw notFound();
 	}
 
-	private void requireMember(Integer roomId, int userId) {
+	private void requireWorkspaceMember(Integer roomId, int userId) {
 		if (roomId == null) throw notFound();
 		if (!chat.isMember(roomId, userId)) {
 			throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "접근 권한이 없습니다.");
