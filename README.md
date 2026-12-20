@@ -4,6 +4,8 @@ Java 21, Spring Boot, MyBatis, PostgreSQL 기반 백엔드입니다. 프로젝�
 
 구글 가입과 로그인, JWT 설정 및 프론트 콜백은 [인증 API 연동](docs/auth.md)을 참고하세요.
 
+친구 신청과 받은 요청 조회, 수락·거절, 친구 목록 예시는 [친구 API 연동](docs/friend.md)에 정리했습니다.
+
 ## 로컬 실행
 
 Java 21과 Docker Compose가 필요합니다. 저장소를 클론한 뒤 루트 디렉터리에서 실행합니다.
