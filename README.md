@@ -6,6 +6,8 @@ Java 21, Spring Boot, MyBatis, PostgreSQL 기반 백엔드입니다. 프로젝�
 
 친구 신청과 받은 요청 조회, 수락·거절, 친구 목록 예시는 [친구 API 연동](docs/friend.md)에 정리했습니다.
 
+회의의 현재 상태 조회와 요소별 JSON 형식은 [캔버스 API 연동](docs/canvas.md)을 참고하세요.
+
 ## 로컬 실행
 
 Java 21과 Docker Compose가 필요합니다. 저장소를 클론한 뒤 루트 디렉터리에서 실행합니다.
