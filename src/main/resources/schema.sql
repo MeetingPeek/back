@@ -145,3 +145,7 @@ CREATE INDEX IF NOT EXISTS work_space_member_user_idx
     ON work_space_member (user_id, chatting_room_id);
 CREATE INDEX IF NOT EXISTS meeting_workspace_idx
     ON meeting (chatting_room_id, meeting_id);
+CREATE UNIQUE INDEX IF NOT EXISTS event_chat_message_uq
+    ON event (meeting_id, meeting_chat_id) WHERE type = 'CHAT';
+CREATE UNIQUE INDEX IF NOT EXISTS event_created_element_uq
+    ON event (meeting_id, element_id) WHERE type = 'ELEMENT_CREATE';
