@@ -42,15 +42,17 @@ class MeetingApiTests {
 	private ChatRoomMapper rooms;
 
 	@Test
-	void meetingUsesItsWorkspaceAndCurrentOwnerPermissions() throws Exception {
+	void onlyWorkspaceOwnerAndMeetingAuthorCanManageTheMeeting() throws Exception {
 		User owner = login("방장");
-		User member = login("회의 작성자");
+		User author = login("회의 작성자");
+		User member = login("일반 멤버");
 		User outsider = login("외부 사용자");
 		int roomId = createRoom(owner);
 		int otherRoomId = createRoom(owner);
 		String meetings = path(roomId);
 
-		jdbc.update("INSERT INTO work_space_member (chatting_room_id, user_id) VALUES (?, ?)", roomId, member.id());
+		rooms.insertMember(roomId, author.id());
+		rooms.insertMember(roomId, member.id());
 		assertThat(jdbc.queryForObject("SELECT count(*) FROM work_space WHERE chatting_room_id = ?", Integer.class, roomId))
 				.isEqualTo(1);
 
@@ -62,13 +64,13 @@ class MeetingApiTests {
 		mvc.perform(post(meetings).header(HttpHeaders.AUTHORIZATION, member.header()).contentType("application/json")
 				.content("{\"title\":\"   \"}")).andExpect(status().isBadRequest());
 
-		int meetingId = createMeeting(meetings, member);
+		int meetingId = createMeeting(meetings, author);
 		String detail = meetings + "/" + meetingId;
 		mvc.perform(get(meetings).header(HttpHeaders.AUTHORIZATION, owner.header())).andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].meetingId").value(meetingId))
 				.andExpect(jsonPath("$[0].creatorNickname").value("회의 작성자"));
 		mvc.perform(get(detail).header(HttpHeaders.AUTHORIZATION, member.header())).andExpect(status().isOk())
-				.andExpect(jsonPath("$.creatorId").value(member.id()));
+				.andExpect(jsonPath("$.creatorId").value(author.id()));
 		mvc.perform(get(path(otherRoomId) + "/" + meetingId).header(HttpHeaders.AUTHORIZATION, owner.header()))
 				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("MEETING_NOT_FOUND"));
 		mvc.perform(delete(path(otherRoomId) + "/" + meetingId).header(HttpHeaders.AUTHORIZATION, owner.header()))
@@ -78,10 +80,13 @@ class MeetingApiTests {
 				.content("{\"title\":\"수정 불가\"}")).andExpect(status().isForbidden());
 		mvc.perform(delete(detail).header(HttpHeaders.AUTHORIZATION, member.header())).andExpect(status().isForbidden());
 		mvc.perform(patch(detail).header(HttpHeaders.AUTHORIZATION, owner.header()).contentType("application/json")
-				.content("{\"title\":\"수정한 회의\"}")).andExpect(status().isOk())
-				.andExpect(jsonPath("$.title").value("수정한 회의"));
+				.content("{\"title\":\"방장이 수정한 회의\"}")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.title").value("방장이 수정한 회의"));
+		mvc.perform(patch(detail).header(HttpHeaders.AUTHORIZATION, author.header()).contentType("application/json")
+				.content("{\"title\":\"작성자가 수정한 회의\"}")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.title").value("작성자가 수정한 회의"));
 
-		mvc.perform(delete(detail).header(HttpHeaders.AUTHORIZATION, owner.header())).andExpect(status().isNoContent())
+		mvc.perform(delete(detail).header(HttpHeaders.AUTHORIZATION, author.header())).andExpect(status().isNoContent())
 				.andExpect(content().string(""));
 		mvc.perform(get(meetings).header(HttpHeaders.AUTHORIZATION, owner.header())).andExpect(status().isOk())
 				.andExpect(jsonPath("$").isEmpty());
@@ -90,9 +95,11 @@ class MeetingApiTests {
 	@Test
 	void deletingOneMeetingRemovesItsRecordsAndRoomDeletionReusesTheSameCleanup() throws Exception {
 		User owner = login("방장");
+		User author = login("회의 작성자");
 		int roomId = createRoom(owner);
+		rooms.insertMember(roomId, author.id());
 		String path = path(roomId);
-		int firstId = createMeeting(path, owner);
+		int firstId = createMeeting(path, author);
 		int secondId = createMeeting(path, owner);
 		insertRecords(firstId, owner.id());
 		insertRecords(secondId, owner.id());
