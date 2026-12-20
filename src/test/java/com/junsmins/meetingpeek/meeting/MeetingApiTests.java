@@ -2,6 +2,7 @@ package com.junsmins.meetingpeek.meeting;
 
 import java.util.UUID;
 
+import com.junsmins.meetingpeek.chat.ChatRoomMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -36,6 +37,9 @@ class MeetingApiTests {
 
 	@Autowired
 	private ObjectMapper json;
+
+	@Autowired
+	private ChatRoomMapper rooms;
 
 	@Test
 	void meetingUsesItsWorkspaceAndCurrentOwnerPermissions() throws Exception {
@@ -108,6 +112,57 @@ class MeetingApiTests {
 				.contentType("application/json").content("{\"name\":\"워크스페이스\"}"))
 				.andExpect(status().isCreated()).andReturn();
 		return json.readTree(result.getResponse().getContentAsByteArray()).get("chatroomId").asInt();
+	}
+
+	@Test
+	void canvasRequiresAnActiveMemberOfTheMeetingsWorkspace() throws Exception {
+		User owner = login("방장");
+		User member = login("참여자");
+		int roomId = createRoom(owner);
+		int meetingId = createMeeting(path(roomId), owner);
+		String canvas = "/api/meetings/" + meetingId + "/canvas";
+		mvc.perform(get(canvas)).andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+		mvc.perform(get(canvas).header(HttpHeaders.AUTHORIZATION, member.header()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		rooms.insertMember(roomId, member.id());
+		mvc.perform(get(canvas).header(HttpHeaders.AUTHORIZATION, member.header()))
+				.andExpect(status().isOk()).andExpect(content().json("{\"elements\":[],\"lastAppliedSeq\":0}"));
+		mvc.perform(delete(path(roomId) + "/" + meetingId).header(HttpHeaders.AUTHORIZATION, owner.header()))
+				.andExpect(status().isNoContent());
+		mvc.perform(get(canvas).header(HttpHeaders.AUTHORIZATION, owner.header()))
+				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+	}
+
+	@Test
+	void canvasReturnsOnlyLiveElementsAndIncludesChatInMeetingSequence() throws Exception {
+		User owner = login("방장");
+		String path = path(createRoom(owner));
+		int meetingId = createMeeting(path, owner);
+		int other = createMeeting(path, owner);
+		int first = jdbc.queryForObject("""
+				INSERT INTO canvas_element (meeting_id, type, data, version)
+				VALUES (?, 'TEXT', '{"x":20,"text":"결정 사항"}', 1) RETURNING element_id
+				""", Integer.class, meetingId);
+		jdbc.update("""
+				INSERT INTO canvas_element (meeting_id, type, data, deleted_at) VALUES
+				(?, 'RECT', '{}', now()), (?, 'stroke', '{"points":[[0,0],[4,9]]}', NULL),
+				(?, 'NOTE', '{}', NULL), (?, 'ARROW', '{}', NULL)
+				""", meetingId, meetingId, meetingId, other);
+		jdbc.update("""
+				INSERT INTO event (meeting_id, sequence_no, type) VALUES
+				(?, 1, 'ELEMENT_CREATE'), (?, 2, 'CHAT'), (?, 3, 'CHAT')
+				""", meetingId, meetingId, other);
+		mvc.perform(get("/api/meetings/{id}/canvas", meetingId).header(HttpHeaders.AUTHORIZATION, owner.header()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lastAppliedSeq").value(2))
+				.andExpect(jsonPath("$.elements.length()").value(3))
+				.andExpect(jsonPath("$.elements[0].elementId").value(first))
+				.andExpect(jsonPath("$.elements[0].type").value("TEXT"))
+				.andExpect(jsonPath("$.elements[0].data.text").value("결정 사항"))
+				.andExpect(jsonPath("$.elements[0].version").value(1))
+				.andExpect(jsonPath("$.elements[1].type").value("STROKE"))
+				.andExpect(jsonPath("$.elements[1].data.points[1][1]").value(9))
+				.andExpect(jsonPath("$.elements[2].type").value("MEMO"));
 	}
 
 	private int createMeeting(String path, User creator) throws Exception {
