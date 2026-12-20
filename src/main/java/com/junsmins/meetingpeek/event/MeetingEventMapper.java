@@ -16,6 +16,15 @@ interface MeetingEventMapper {
 	@Select("SELECT chatting_room_id FROM meeting WHERE meeting_id = #{meetingId}")
 	Integer workspace(int meetingId);
 
+	@Select("""
+			SELECT EXISTS (
+			    SELECT 1 FROM meeting m JOIN work_space_member wm USING (chatting_room_id)
+			    JOIN users u ON u.user_id = wm.user_id
+			    WHERE m.meeting_id = #{meetingId} AND wm.user_id = #{userId} AND u.status = 'ACTIVE'
+			)
+			""")
+	boolean activeMember(int meetingId, int userId);
+
 	// 방 삭제·멤버 변경과 잠금 순서를 맞춘다. 다른 회의의 쓰기끼리는 공유 잠금이 호환된다.
 	@Select("""
 			SELECT w.chatting_room_id FROM work_space w
@@ -42,15 +51,18 @@ interface MeetingEventMapper {
 
 	// 회의 행을 잠근 뒤 별도 SQL에서 직전 커밋까지 읽는다. 롤백된 번호는 소비하지 않는다.
 	@Select(value = """
-			INSERT INTO event (meeting_id, sequence_no, type, user_id, element_id, meeting_chat_id, payload, created_at)
+			INSERT INTO event (meeting_id, sequence_no, type, user_id, element_id, meeting_chat_id, payload, created_at,
+			                   operation_id, operation_hash)
 			SELECT #{meetingId}, COALESCE(MAX(sequence_no), 0) + 1, #{type}, #{userId},
-			       #{elementId}, #{messageId}, CAST(#{payload} AS jsonb), clock_timestamp()
+			       #{elementId}, #{messageId}, CAST(#{payload} AS jsonb), clock_timestamp(),
+			       #{op.id}, sha256(convert_to(CAST(#{op.body} AS jsonb)::text, 'UTF8'))
 			FROM event WHERE meeting_id = #{meetingId}
 			RETURNING sequence_no
 			""", affectData = true)
 	@Options(flushCache = Options.FlushCachePolicy.TRUE)
 	long append(@Param("meetingId") int meetingId, @Param("userId") int userId, @Param("type") String type,
-			@Param("elementId") Integer elementId, @Param("messageId") Integer messageId, @Param("payload") String payload);
+			@Param("elementId") Integer elementId, @Param("messageId") Integer messageId, @Param("payload") String payload,
+			@Param("op") MeetingEventLog.Operation op);
 
 	String EVENTS = """
 			SELECT e.sequence_no, e.type, e.user_id, e.element_id,
@@ -64,6 +76,13 @@ interface MeetingEventMapper {
 
 	@Select(EVENTS + "AND e.meeting_chat_id = #{messageId} AND e.type = 'CHAT'")
 	Row previousChat(@Param("meetingId") int meetingId, @Param("messageId") int messageId);
+
+	@Select("""
+			SELECT CASE WHEN operation_hash = sha256(convert_to(CAST(#{op.body} AS jsonb)::text, 'UTF8'))
+			            THEN sequence_no ELSE -1 END
+			FROM event WHERE meeting_id = #{meetingId} AND user_id = #{userId} AND operation_id = #{op.id}
+			""")
+	Long previousOperation(int meetingId, int userId, MeetingEventLog.Operation op);
 
 	@Select(EVENTS + """
 			AND e.sequence_no > #{after} AND e.sequence_no <= #{until}

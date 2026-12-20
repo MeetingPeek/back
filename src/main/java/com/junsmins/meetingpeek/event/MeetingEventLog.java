@@ -20,6 +20,7 @@ public class MeetingEventLog {
 	public record Page(List<MeetingEvent> items, long nextAfter, boolean hasMore) {}
 	// 소켓 전송은 @TransactionalEventListener(AFTER_COMMIT)에서만 처리한다.
 	public record Appended(int meetingId, MeetingEvent event) {}
+	public record Operation(String id, String body) {}
 
 	private static final Set<String> TYPES = Set.of("MEMO", "TEXT", "RECT", "ELLIPSE", "ARROW", "STROKE");
 	private final MeetingEventMapper mapper;
@@ -54,22 +55,43 @@ public class MeetingEventLog {
 		if (mapper.ownMessage(meetingId, messageId, userId) == null) throw invalid();
 		var previous = mapper.previousChat(meetingId, messageId);
 		if (previous != null) return event(previous);
-		return append(meetingId, userId, "CHAT", null, messageId, null);
+		return append(meetingId, userId, "CHAT", null, messageId, null, null);
 	}
 
 	@Transactional
 	public MeetingEvent createElement(int meetingId, int userId, IntSupplier insertElement) {
+		return writeElement(meetingId, userId, null, null, insertElement);
+	}
+
+	// 회의 잠금 뒤 중복을 먼저 판별해야 삭제 재시도도 원래 성공 응답을 받는다.
+	@Transactional
+	public MeetingEvent writeElement(int meetingId, int userId, Operation op, Integer elementId, IntSupplier save) {
 		lock(meetingId, userId);
-		int id = insertElement.getAsInt();
+		if (op != null) {
+			Long seq = mapper.previousOperation(meetingId, userId, op);
+			if (seq != null) {
+				if (seq < 0) throw new ApiException(HttpStatus.CONFLICT, "ERR_OPERATION_REUSED", "다른 작업에 사용한 ID입니다.");
+				return event(mapper.range(meetingId, seq - 1, seq, 1).getFirst());
+			}
+		}
+		return elementId == null ? create(meetingId, userId, save.getAsInt(), op)
+				: change(meetingId, userId, elementId, save::getAsInt, op);
+	}
+
+	private MeetingEvent create(int meetingId, int userId, int id, Operation op) {
 		var row = mapper.element(meetingId, id);
 		if (row == null || row.deleted() || row.version() != 0) throw invalid();
-		return append(meetingId, userId, "ELEMENT_CREATE", id, null, snapshot(row));
+		return append(meetingId, userId, "ELEMENT_CREATE", id, null, snapshot(row), op);
 	}
 
 	// 변경 전후를 DB에서 읽어 당시 상태를 보존한다. 삭제는 deleted_at을 설정하는 방식이다.
 	@Transactional
 	public MeetingEvent changeElement(int meetingId, int userId, int elementId, Runnable saveChange) {
 		lock(meetingId, userId);
+		return change(meetingId, userId, elementId, saveChange, null);
+	}
+
+	private MeetingEvent change(int meetingId, int userId, int elementId, Runnable saveChange, Operation op) {
 		var before = mapper.element(meetingId, elementId);
 		if (before == null) throw notFound();
 		if (before.deleted()) {
@@ -81,7 +103,7 @@ public class MeetingEventLog {
 		ObjectNode payload = json.createObjectNode();
 		ObjectNode original = snapshot(before);
 		payload.set("before", original);
-		if (after.deleted()) return append(meetingId, userId, "ELEMENT_DELETE", elementId, null, payload);
+		if (after.deleted()) return append(meetingId, userId, "ELEMENT_DELETE", elementId, null, payload, op);
 		if (after.version() != before.version() + 1) throw invalid();
 
 		var oldData = original.get("data");
@@ -93,7 +115,7 @@ public class MeetingEventLog {
 		});
 		payload.set("data", changes);
 		payload.put("version", after.version());
-		return append(meetingId, userId, "ELEMENT_UPDATE", elementId, null, payload);
+		return append(meetingId, userId, "ELEMENT_UPDATE", elementId, null, payload, op);
 	}
 
 	private ObjectNode snapshot(MeetingEventMapper.Element row) {
@@ -110,8 +132,10 @@ public class MeetingEventLog {
 		throw invalid();
 	}
 
-	private MeetingEvent append(int meetingId, int userId, String type, Integer el, Integer messageId, ObjectNode payload) {
-		long seq = mapper.append(meetingId, userId, type, el, messageId, payload == null ? null : payload.toString());
+	private MeetingEvent append(int meetingId, int userId, String type, Integer el, Integer messageId,
+			ObjectNode payload, Operation op) {
+		if (op != null) payload.put("clientOperationId", op.id());
+		long seq = mapper.append(meetingId, userId, type, el, messageId, payload == null ? null : payload.toString(), op);
 		// 실시간 전달과 재조회가 같은 JSON과 DB 시각을 사용한다.
 		var result = event(mapper.range(meetingId, seq - 1, seq, 1).getFirst());
 		publisher.publishEvent(new Appended(meetingId, result));
@@ -121,6 +145,10 @@ public class MeetingEventLog {
 	private MeetingEvent event(MeetingEventMapper.Row row) {
 		return new MeetingEvent(row.seq(), row.type(), row.who(), row.el(),
 				row.payload() == null ? null : json.readTree(row.payload()), row.at());
+	}
+
+	public boolean isMember(int meetingId, int userId) {
+		return mapper.activeMember(meetingId, userId);
 	}
 
 	private void lock(int meetingId, int userId) {

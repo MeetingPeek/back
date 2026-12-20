@@ -125,6 +125,12 @@ CREATE TABLE IF NOT EXISTS event (
     UNIQUE (meeting_id, sequence_no)                                        -- 같은 회의에서 순번이 겹치지 않게
 );
 
+-- 캔버스 재시도 판별용. 원문 대신 요청의 해시만 보관한다.
+ALTER TABLE event ADD COLUMN IF NOT EXISTS operation_id VARCHAR(100);
+ALTER TABLE event ADD COLUMN IF NOT EXISTS operation_hash BYTEA;
+CREATE UNIQUE INDEX IF NOT EXISTS event_operation_uq
+    ON event (meeting_id, user_id, operation_id) WHERE operation_id IS NOT NULL;
+
 -- 회의별로 마지막으로 읽은 위치 (AI 캐치업 시작점)
 CREATE TABLE IF NOT EXISTS my_watching_history (
     user_id            INT         NOT NULL REFERENCES users (user_id),

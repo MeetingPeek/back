@@ -6,6 +6,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
+import com.junsmins.meetingpeek.event.MeetingEventLog;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.EventListener;
@@ -22,6 +23,7 @@ import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
 @Configuration
@@ -30,15 +32,19 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
 	private static final Pattern ROOM_TOPIC = Pattern.compile("/topic/chatroom/([1-9][0-9]{0,9})");
 	private static final Pattern ROOM_SEND = Pattern.compile("/app/chatroom/([1-9][0-9]{0,9})/chat");
+	private static final Pattern MEETING_TOPIC = Pattern.compile("/topic/meeting/([1-9][0-9]{0,9})(?:/preview)?");
+	private static final Pattern MEETING_SEND = Pattern.compile("/app/meeting/([1-9][0-9]{0,9})/(?:element|preview)");
+	private final MeetingEventLog meetings;
 
 	private final ChatAuthentication authentication;
 	private final ChatService chatService;
 	private final String allowedOrigin;
 	private final Map<String, ChatAuthentication.ChatUser> connectedUsers = new ConcurrentHashMap<>();
 
-	public ChatWebSocketConfig(ChatAuthentication authentication, ChatService chatService,
+	public ChatWebSocketConfig(ChatAuthentication authentication, ChatService chatService, MeetingEventLog meetings,
 			@Value("${meetingpeek.chat.allowed-origin}") String allowedOrigin) {
 		this.authentication = authentication;
+		this.meetings = meetings;
 		this.chatService = chatService;
 		this.allowedOrigin = allowedOrigin;
 	}
@@ -46,6 +52,12 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 	@Override
 	public void registerStompEndpoints(StompEndpointRegistry registry) {
 		registry.addEndpoint("/ws").setAllowedOrigins(allowedOrigin);
+	}
+
+	@Override
+	public void configureWebSocketTransport(WebSocketTransportRegistration registry) {
+		// 펜의 최종 좌표 2,000쌍을 한 STOMP 메시지로 받는다.
+		registry.setMessageSizeLimit(128 * 1024);
 	}
 
 	@Override
@@ -71,7 +83,12 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 						case SEND -> {
 							authentication.requireUser(headers.getUser());
 							// 클라이언트의 SEND가 브로커로 직행하지 않고 컨트롤러를 거치게 한다.
-							roomId(ROOM_SEND, headers.getDestination());
+							String destination = headers.getDestination();
+							if (destination != null && MEETING_SEND.matcher(destination).matches()) {
+								roomId(MEETING_SEND, destination);
+							} else {
+								roomId(ROOM_SEND, destination);
+							}
 						}
 						default -> {
 						}
@@ -100,6 +117,8 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 				}
 				String destination = SimpMessageHeaderAccessor.getDestination(message.getHeaders());
 				boolean roomMessage = destination != null && ROOM_TOPIC.matcher(destination).matches();
+				if (destination != null && MEETING_TOPIC.matcher(destination).matches()
+						&& !meetings.isMember(roomId(MEETING_TOPIC, destination), user.userId())) return null;
 				// 채팅을 구독한 뒤 방을 나간 세션에는 새 채팅 메시지를 보내지 않는다.
 				if (roomMessage && !chatService.isMember(roomId(ROOM_TOPIC, destination), user.userId())) {
 					return null;
@@ -128,7 +147,13 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 		int userId = authentication.requireUser(headers.getUser()).userId();
 		String destination = headers.getDestination();
 		if ("/user/queue/errors".equals(destination) || "/user/queue/chat-ack".equals(destination)
-				|| ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
+				|| "/user/queue/canvas-ack".equals(destination) || ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
+			return;
+		}
+		if (destination != null && MEETING_TOPIC.matcher(destination).matches()) {
+			if (!meetings.isMember(roomId(MEETING_TOPIC, destination), userId)) {
+				throw new MessageDeliveryException("FORBIDDEN");
+			}
 			return;
 		}
 		chatService.requireMember(roomId(ROOM_TOPIC, destination), userId);
