@@ -45,7 +45,10 @@ public interface UserMapper {
 			""")
 	List<Integer> lockWorkspaces(@Param("userId") int userId);
 
-	@Select("SELECT EXISTS (SELECT 1 FROM chatting_room WHERE owner_id=#{userId})")
+	@Select("""
+			SELECT EXISTS (SELECT 1 FROM chatting_room JOIN work_space USING (chatting_room_id)
+			WHERE owner_id=#{userId})
+			""")
 	boolean ownsRoom(@Param("userId") int userId);
 
 	@Update("""

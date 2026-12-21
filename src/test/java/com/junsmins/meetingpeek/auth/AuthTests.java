@@ -53,8 +53,16 @@ class AuthTests {
 		int userId();
 
 		@Insert("""
-				INSERT INTO chatting_room (chatting_room_name,owner_id)
-				SELECT 'test', user_id FROM users WHERE google_sub='auth-test-sub'
+				WITH room AS (
+					INSERT INTO chatting_room (chatting_room_name,owner_id)
+					SELECT 'test', user_id FROM users WHERE google_sub='auth-test-sub'
+					RETURNING chatting_room_id, owner_id
+				), workspace AS (
+					INSERT INTO work_space (chatting_room_id)
+					SELECT chatting_room_id FROM room RETURNING chatting_room_id
+				)
+				INSERT INTO work_space_member (chatting_room_id, user_id)
+				SELECT workspace.chatting_room_id, room.owner_id FROM workspace JOIN room USING (chatting_room_id)
 				""")
 		void createOwnedRoom();
 	}
