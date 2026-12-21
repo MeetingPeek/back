@@ -110,6 +110,63 @@ class ChatLoginTests {
 	}
 
 	@Test
+	void previewPresenceCountsUsersAcrossTabsAndSubscriptions() throws Exception {
+		int owner = participant(), peer = participant();
+		int room = rooms.create(owner, "presence").chatroomId();
+		try (var client = HttpClient.newHttpClient()) {
+			int meeting = meetings.create(room, owner, "one").meeting().meetingId();
+			int other = meetings.create(room, owner, "two").meeting().meetingId();
+			String preview = "/topic/meeting/" + meeting + "/preview";
+			String path = "/meetings/" + meeting + "/participants";
+			String host = "Bearer " + tokens.issue(owner).accessToken();
+			String guest = "Bearer " + tokens.issue(peer).accessToken();
+			assertThat(client.send(request(path).header("Authorization", guest).build(),
+					HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+			rooms.respondToInvite(rooms.invite(room, owner).inviteToken(), peer, ChatRoomService.InviteDecision.ACCEPT);
+			try (var observer = new Socket(client, host); var first = new Socket(client, guest)) {
+				assertThat(observer.next()).startsWith("CONNECTED");
+				assertThat(first.next()).startsWith("CONNECTED");
+				observer.subscribe("/topic/meeting/" + meeting);
+				assertParticipants(client, path, host);
+				observer.preview("watch", preview);
+				first.listen("live", preview);
+				assertThat(observer.next()).contains("\"type\":\"JOIN\"", "\"who\":" + peer);
+				try (var second = new Socket(client, guest)) {
+					assertThat(second.next()).startsWith("CONNECTED");
+					second.preview("live", preview);
+					first.listen("extra", preview);
+					first.unsubscribe("live");
+					first.unsubscribe("extra");
+					observer.expectSilence();
+					assertParticipants(client, path, host, owner, peer);
+					assertParticipants(client, "/meetings/" + other + "/participants", host);
+				}
+				assertThat(observer.next()).contains("\"type\":\"LEAVE\"", "\"who\":" + peer);
+				assertParticipants(client, path, host, owner);
+				first.listen("again", preview);
+				assertThat(observer.next()).contains("\"type\":\"JOIN\"", "\"who\":" + peer);
+				first.unsubscribe("again");
+				assertThat(observer.next()).contains("\"type\":\"LEAVE\"", "\"who\":" + peer);
+				assertParticipants(client, path, host, owner);
+			}
+		} finally {
+			rooms.delete(room, owner);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
+		}
+	}
+
+	private void assertParticipants(HttpClient client, String path, String token, int... expected) throws Exception {
+		var response = client.send(request(path).header("Authorization", token).build(), HttpResponse.BodyHandlers.ofString());
+		assertThat(response.statusCode()).isEqualTo(200);
+		var participants = json.readTree(response.body());
+		assertThat(participants.isArray()).isTrue();
+		assertThat(participants.size()).isEqualTo(expected.length);
+		for (int i = 0; i < expected.length; i++) {
+			assertThat(participants.get(i).get("userId").asInt()).isEqualTo(expected[i]);
+		}
+	}
+
+	@Test
 	void meetingBroadcastsOnceAndStopsDeliveryWhenMemberLeaves() throws Exception {
 		int owner = participant(), peer = participant();
 		int room = rooms.create(owner, "실시간").chatroomId();

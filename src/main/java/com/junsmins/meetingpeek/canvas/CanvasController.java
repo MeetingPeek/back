@@ -1,5 +1,7 @@
 package com.junsmins.meetingpeek.canvas;
 
+import java.util.List;
+
 import com.junsmins.meetingpeek.auth.AccessTokens;
 import jakarta.validation.constraints.Positive;
 import lombok.AccessLevel;
@@ -16,7 +18,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class CanvasController {
 	private final CanvasService canvas;
+	private final MeetingPresence presence;
 	private final AccessTokens tokens;
+
+	@GetMapping("/api/meetings/{meetingId}/participants")
+	List<MeetingPresence.Participant> participants(@PathVariable @Positive int meetingId,
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+		return presence.participants(meetingId, tokens.userId(authorization));
+	}
 
 	@GetMapping("/api/meetings/{meetingId}/canvas")
 	CanvasService.Snapshot current(@PathVariable @Positive int meetingId,
