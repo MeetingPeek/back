@@ -189,13 +189,24 @@ class ChatLoginTests {
 				b.subscribe(topic);
 				b.preview("preview", topic + "/preview");
 				String create = """
-						{"type":"ELEMENT_CREATE","clientOperationId":"line","elementType":"STROKE","data":{"points":[[1,2]]}}
+						{"type":"ELEMENT_CREATE","clientOperationId":"memo","elementType":"MEMO","data":{"text":"안건"}}
 						""";
 				a.raw(send + "/element", create);
-				assertThat(a.next()).contains("canvas-ack", "ELEMENT_CREATE");
+				String ack = a.next();
+				assertThat(ack).contains("canvas-ack", "ELEMENT_CREATE");
+				String ackBody = ack.substring(ack.indexOf("\n\n") + 2, ack.lastIndexOf('\0'));
+				int element = json.readTree(ackBody).get("event").get("el").asInt();
 				assertThat(b.next()).contains("ELEMENT_CREATE", "\"seq\":1", "\"who\":" + owner);
 				a.raw(send + "/element", create);
 				assertThat(a.next()).contains("canvas-ack", "\"seq\":1");
+				String edit = """
+						{"type":"ELEMENT_UPDATE","clientOperationId":"edit","elementId":%d,"baseVersion":0,"data":{"text":"새 안건"}}
+						""".formatted(element);
+				a.raw(send + "/element", edit);
+				assertThat(a.next()).contains("canvas-ack", "ELEMENT_UPDATE", "\"version\":1");
+				assertThat(b.next()).contains("ELEMENT_UPDATE", "\"seq\":2");
+				a.raw(send + "/element", edit.replace("\"edit\"", "\"stale\""));
+				assertThat(a.next()).contains("canvas-ack", "\"clientOperationId\":\"stale\"", "ERR_ELEMENT_VERSION_CONFLICT");
 				a.raw(send + "/preview", """
 						{"type":"STROKE_PREVIEW","strokeId":"s2","chunk":0,"points":[[10,11]]}
 						""");
@@ -208,13 +219,13 @@ class ChatLoginTests {
 						INSERT INTO meeting_chat_message(meeting_id, meeting_chat_sender_id, content)
 						VALUES (?, ?, 'test') RETURNING meeting_chat_id
 						""", Integer.class, meeting, owner));
-				assertThat(b.next()).contains("\"seq\":2", "\"type\":\"CHAT\"");
+				assertThat(b.next()).contains("\"seq\":3", "\"type\":\"CHAT\"");
 				db.update("DELETE FROM work_space_member WHERE chatting_room_id=? AND user_id=?", room, peer);
 				b.listen("ack", "/user/queue/canvas-ack");
 				b.raw(send + "/element", create);
 				assertThat(b.next()).contains("FORBIDDEN");
-				a.raw(send + "/element", create.replace("line", "second"));
-				assertThat(a.next()).contains("\"seq\":3");
+				a.raw(send + "/element", create.replace("memo", "second"));
+				assertThat(a.next()).contains("\"seq\":4");
 				assertThat(b.frames.poll(500, TimeUnit.MILLISECONDS)).isNull();
 			}
 		} finally {

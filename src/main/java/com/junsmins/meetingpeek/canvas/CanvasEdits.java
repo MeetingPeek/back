@@ -3,6 +3,7 @@ package com.junsmins.meetingpeek.canvas;
 import java.util.Locale;
 import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
@@ -17,7 +18,8 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class CanvasEdits {
-	public record Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data) {}
+	public record Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Integer baseVersion) {}
 
 	private final CanvasMapper mapper;
 	private final MeetingEventLog log;
@@ -29,7 +31,7 @@ public class CanvasEdits {
 		boolean delete = "ELEMENT_DELETE".equals(edit.type());
 		if (!create && !delete && !"ELEMENT_UPDATE".equals(edit.type())) throw invalid();
 		if (create) {
-			if (edit.elementId() != null || edit.elementType() == null) throw invalid();
+			if (edit.elementId() != null || edit.elementType() == null || edit.baseVersion() != null) throw invalid();
 		} else if (edit.elementId() == null || edit.elementId() < 1 || edit.elementType() != null) {
 			throw invalid();
 		}
@@ -41,11 +43,25 @@ public class CanvasEdits {
 				return mapper.insert(meetingId, edit.elementType(), data.toString());
 			}
 			int id = edit.elementId();
-			if (delete) return mapper.delete(meetingId, id);
+			if (delete) return requireChanged(mapper.delete(meetingId, id, requireBaseVersion(edit)));
 			String type = mapper.type(meetingId, id).toUpperCase(Locale.ROOT);
 			var patch = validate("NOTE".equals(type) ? "MEMO" : type, edit.data(), false);
-			return mapper.patch(meetingId, id, patch.toString());
+			Integer baseVersion = patch.has("text") ? requireBaseVersion(edit) : null;
+			return requireChanged(mapper.patch(meetingId, id, patch.toString(), baseVersion));
 		});
+	}
+
+	private int requireBaseVersion(Edit edit) {
+		if (edit.baseVersion() == null || edit.baseVersion() < 0) throw invalid();
+		return edit.baseVersion();
+	}
+
+	private int requireChanged(int rows) {
+		if (rows == 0) {
+			throw new ApiException(HttpStatus.CONFLICT, "ERR_ELEMENT_VERSION_CONFLICT",
+					"다른 편집이 먼저 저장됐어요. 최신 상태를 확인해 주세요.");
+		}
+		return rows;
 	}
 
 	// front/src/canvas/schema.js와 같은 기본값. 수정에는 요청한 필드만 포함한다.

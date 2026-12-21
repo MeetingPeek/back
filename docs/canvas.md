@@ -59,10 +59,12 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 ```jsonl
 {"type":"ELEMENT_CREATE","clientOperationId":"a1","elementType":"MEMO","data":{"text":"안건"}}
 {"type":"ELEMENT_UPDATE","clientOperationId":"a2","elementId":7,"data":{"x":20}}
-{"type":"ELEMENT_DELETE","clientOperationId":"a3","elementId":7}
+{"type":"ELEMENT_UPDATE","clientOperationId":"a3","elementId":7,"baseVersion":1,"data":{"text":"확정 안건"}}
+{"type":"ELEMENT_DELETE","clientOperationId":"a4","elementId":7,"baseVersion":2}
 ```
 
-- 생성 결과의 event.el이 실제 elementId다. 생성 확인 후 수정·삭제한다. 같은 속성은 서버 순번이 늦은 값으로 덮고 나머지는 유지한다.
+- 생성 결과의 event.el이 실제 elementId다. 생성 확인 후 수정·삭제한다. 위치 등 본문 이외의 속성은 서버 순번이 늦은 값으로 덮고 나머지는 유지한다.
+- 메모·텍스트 본문 수정에는 편집을 시작할 때의 요소 버전인 baseVersion이 필요하다. 삭제에는 삭제를 요청할 때 본 요소 버전이 필요하다. 버전이 달라졌으면 ERR_ELEMENT_VERSION_CONFLICT를 응답하며 변경과 이벤트를 저장하지 않는다.
 - 응답은 {meetingId, clientOperationId, event, error}다. 성공 시 event를 방송과 같은 sync.receive에 넣고 seq로 중복을 걸러낸다. 실패 시 error.code와 error.message를 확인한다. 삭제된 요소는 ERR_ELEMENT_DELETED다. STOMP에서는 HTTP 상태 대신 오류 코드를 쓴다.
 - clientOperationId는 영문·숫자·밑줄·하이픈 1~100자다. 같은 회의·사용자의 동일 요청 재시도는 기존 결과만 돌려준다. 같은 키로 내용을 바꾸면 ERR_OPERATION_REUSED다. 미확인 작업은 재연결 후 같은 키와 본문으로 다시 보낸다.
 

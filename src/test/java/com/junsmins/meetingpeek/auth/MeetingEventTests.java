@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import com.junsmins.meetingpeek.chat.ChatRoomService;
@@ -92,25 +93,25 @@ class MeetingEventTests {
 
 	@Test
 	void partialChangesPreserveOtherFieldsAndDeleteRetryIsSafe() {
-		var create = new Edit("initial", "ELEMENT_CREATE", null, "MEMO", json.createObjectNode().put("text", "안건"));
+		var create = new Edit("initial", "ELEMENT_CREATE", null, "MEMO", json.createObjectNode().put("text", "안건"), null);
 		var first = edits.apply(meeting, user, create);
 		int id = first.el();
 		assertThat(first.payload().get("data").get("fill").asString()).isEqualTo("yellow");
 		assertThat(edits.apply(meeting, user, create).seq()).isEqualTo(1);
-		var reused = new Edit("initial", "ELEMENT_CREATE", null, "RECT", json.createObjectNode());
+		var reused = new Edit("initial", "ELEMENT_CREATE", null, "RECT", json.createObjectNode(), null);
 		assertThatThrownBy(() -> edits.apply(meeting, user, reused)).isInstanceOfSatisfying(ApiException.class,
 				e -> assertThat(e.getCode()).isEqualTo("ERR_OPERATION_REUSED"));
 		for (int x : new int[]{10, 20}) {
-			edits.apply(meeting, user, new Edit("move-" + x, "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", x)));
+			edits.apply(meeting, user, new Edit("move-" + x, "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", x), null));
 		}
 		var current = canvas.current(meeting, user).elements().getFirst();
 		assertThat(current.version()).isEqualTo(2);
 		assertThat(current.data().get("x").asInt()).isEqualTo(20);
 		assertThat(current.data().get("text").asString()).isEqualTo("안건");
-		var delete = new Edit("erase", "ELEMENT_DELETE", id, null, null);
+		var delete = new Edit("erase", "ELEMENT_DELETE", id, null, null, 2);
 		assertThat(edits.apply(meeting, user, delete).seq()).isEqualTo(4);
 		assertThat(edits.apply(meeting, user, delete).seq()).isEqualTo(4);
-		var late = new Edit("late", "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", 30));
+		var late = new Edit("late", "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", 30), null);
 		assertThatThrownBy(() -> edits.apply(meeting, user, late)).isInstanceOfSatisfying(ApiException.class,
 				e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_DELETED"));
 		assertThat(canvas.current(meeting, user).elements()).isEmpty();
@@ -118,9 +119,48 @@ class MeetingEventTests {
 	}
 
 	@Test
+	void textAndDeleteRequireCurrentVersion() throws Exception {
+		rooms.respondToInvite(rooms.invite(room, user).inviteToken(), stranger, ChatRoomService.InviteDecision.ACCEPT);
+		var original = json.createObjectNode().put("text", "안건");
+		int id = edits.apply(meeting, user, new Edit("create", "ELEMENT_CREATE", null, "TEXT", original, null)).el();
+		var missingVersion = new Edit("missing", "ELEMENT_UPDATE", id, null, original, null);
+		assertThatThrownBy(() -> edits.apply(meeting, user, missingVersion)).isInstanceOfSatisfying(ApiException.class,
+				e -> assertThat(e.getCode()).isEqualTo("INVALID_REQUEST"));
+		try (var pool = Executors.newFixedThreadPool(2)) {
+			var start = new CyclicBarrier(2);
+			var attempts = new ArrayList<Future<String>>();
+			for (int editor : List.of(user, stranger)) {
+				var edit = new Edit("write", "ELEMENT_UPDATE", id, null,
+						json.createObjectNode().put("text", "본문 " + editor), 0);
+				attempts.add(pool.submit(() -> {
+					start.await(5, TimeUnit.SECONDS);
+					try {
+						edits.apply(meeting, editor, edit);
+						return "저장";
+					} catch (ApiException e) {
+						return e.getCode();
+					}
+				}));
+			}
+			assertThat(List.of(attempts.get(0).get(10, TimeUnit.SECONDS), attempts.get(1).get(10, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder("저장", "ERR_ELEMENT_VERSION_CONFLICT");
+		}
+
+		var staleDelete = new Edit("delete", "ELEMENT_DELETE", id, null, null, 0);
+		assertThatThrownBy(() -> edits.apply(meeting, user, staleDelete)).isInstanceOfSatisfying(ApiException.class,
+				e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_VERSION_CONFLICT"));
+		var current = canvas.current(meeting, user);
+		assertThat(current.lastAppliedSeq()).isEqualTo(2);
+		assertThat(current.elements().getFirst().version()).isEqualTo(1);
+		assertThat(current.elements().getFirst().data().get("text").asString())
+				.isIn("본문 " + user, "본문 " + stranger);
+		assertThat(deliveries.committed).hasSize(2);
+	}
+
+	@Test
 	void concurrentRetriesProduceOnlyOneElementAndInvalidOperationsLeaveNoEvents() throws Exception {
 		var data = json.createObjectNode().put("fill", "blue");
-		var create = new Edit("one", "ELEMENT_CREATE", null, "ELLIPSE", data);
+		var create = new Edit("one", "ELEMENT_CREATE", null, "ELLIPSE", data, null);
 		try (var pool = Executors.newFixedThreadPool(2)) {
 			var start = new CyclicBarrier(2);
 			java.util.concurrent.Callable<MeetingEvent> send = () -> {
@@ -132,7 +172,7 @@ class MeetingEventTests {
 			assertThat(a.get(10, TimeUnit.SECONDS).el()).isEqualTo(b.get(10, TimeUnit.SECONDS).el());
 		}
 		for (String type : List.of("STROKE", "ARROW", "TEXT", "UNKNOWN")) {
-			var bad = new Edit("bad", "ELEMENT_CREATE", null, type, data);
+			var bad = new Edit("bad", "ELEMENT_CREATE", null, type, data, null);
 			assertThatThrownBy(() -> edits.apply(meeting, user, bad)).isInstanceOf(ApiException.class);
 		}
 		assertThat(canvas.current(meeting, user).elements()).hasSize(1);
