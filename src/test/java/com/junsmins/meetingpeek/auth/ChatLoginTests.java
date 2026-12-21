@@ -103,6 +103,8 @@ class ChatLoginTests {
 			int otherMeeting = meetings.create(room, owner, "다른 회의").meeting().meetingId();
 			String topic = "/topic/meetings/" + meeting + "/events";
 			String destination = "/app/meetings/" + meeting + "/chat";
+			String otherTopic = "/topic/meetings/" + otherMeeting + "/events";
+			String workspaceTopic = "/topic/chatroom/" + room;
 			String ownerToken = "Bearer " + tokens.issue(owner).accessToken();
 			String memberToken = "Bearer " + tokens.issue(member).accessToken();
 
@@ -114,15 +116,22 @@ class ChatLoginTests {
 
 			rooms.respondToInvite(rooms.invite(room, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
 			try (var sender = new Socket(client, ownerToken); var receiver = new Socket(client, memberToken);
-					var other = new Socket(client, ownerToken)) {
+					var other = new Socket(client, ownerToken); var workspace = new Socket(client, ownerToken)) {
 				assertThat(sender.next()).startsWith("CONNECTED");
 				assertThat(receiver.next()).startsWith("CONNECTED");
 				assertThat(other.next()).startsWith("CONNECTED");
+				assertThat(workspace.next()).startsWith("CONNECTED");
 				sender.subscribe("ack", "/user/queue/meeting-chat-ack");
 				sender.subscribe("errors", "/user/queue/errors");
 				sender.subscribe(topic);
 				receiver.subscribe(topic);
-				other.subscribe("/topic/meetings/" + otherMeeting + "/events");
+				other.subscribe(otherTopic);
+				workspace.subscribe(workspaceTopic);
+
+				workspace.send("/app/chatroom/" + room + "/chat", "workspace message");
+				other.send("/app/meetings/" + otherMeeting + "/chat", "other meeting message");
+				assertThat(workspace.next()).contains(workspaceTopic, "workspace message");
+				assertThat(other.next()).contains(otherTopic, "other meeting message");
 
 				sender.send(destination, "first", "request-1");
 				assertThat(sender.next()).contains(topic, "\"seq\":1", "\"type\":\"CHAT\"");
@@ -135,6 +144,7 @@ class ChatLoginTests {
 				assertThat(sender.next()).contains("CHAT_CLIENT_MESSAGE_ID_CONFLICT");
 				receiver.expectSilence();
 				other.expectSilence();
+				workspace.expectSilence();
 
 				meetingEvents.createElement(meeting, owner, () -> db.queryForObject("""
 						INSERT INTO canvas_element (meeting_id, type, data)
@@ -160,6 +170,18 @@ class ChatLoginTests {
 				assertThat(events.get(0).at("/payload/content").asString()).isEqualTo("first");
 				assertThat(events.get(1).get("type").asString()).isEqualTo("ELEMENT_CREATE");
 				assertThat(events.get(2).at("/payload/content").asString()).isEqualTo("second");
+				var workspaceHistory = request("/chatroom/" + room + "/chat").header("Authorization", ownerToken).build();
+				var workspaceResponse = client.send(workspaceHistory, HttpResponse.BodyHandlers.ofString());
+				assertThat(workspaceResponse.statusCode()).isEqualTo(200);
+				var workspaceMessages = json.readTree(workspaceResponse.body()).get("messages");
+				assertThat(workspaceMessages.size()).isEqualTo(1);
+				assertThat(workspaceMessages.get(0).at("/payload/content").asString()).isEqualTo("workspace message");
+				var otherHistory = request("/meetings/" + otherMeeting + "/events").header("Authorization", ownerToken).build();
+				var otherResponse = client.send(otherHistory, HttpResponse.BodyHandlers.ofString());
+				assertThat(otherResponse.statusCode()).isEqualTo(200);
+				var otherEvents = json.readTree(otherResponse.body()).get("items");
+				assertThat(otherEvents.size()).isEqualTo(1);
+				assertThat(otherEvents.get(0).at("/payload/content").asString()).isEqualTo("other meeting message");
 				assertThat(db.queryForObject("SELECT count(*) FROM meeting_chat_message WHERE meeting_id=?",
 						Integer.class, meeting)).isEqualTo(2);
 			}
