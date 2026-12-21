@@ -54,7 +54,7 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 | SUBSCRIBE | /user/queue/canvas-ack | 전송 세션의 성공·실패 응답 |
 | SUBSCRIBE | /user/queue/errors | 본문 변환 오류 및 미리보기 오류 |
 | SEND | /app/meeting/34/element | 아래 확정 작업 중 하나 |
-| SEND / SUBSCRIBE | /app/meeting/34/preview → /topic/meeting/34/preview | 저장하지 않는 커서와 펜 |
+| SEND / SUBSCRIBE | /app/meeting/34/preview → /topic/meeting/34/preview | 커서와 펜 미리보기, 서버가 보내는 접속·퇴장 알림 |
 
 ```jsonl
 {"type":"ELEMENT_CREATE","clientOperationId":"a1","elementType":"MEMO","data":{"text":"안건"}}

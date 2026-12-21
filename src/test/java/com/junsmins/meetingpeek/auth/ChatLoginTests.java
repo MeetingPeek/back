@@ -130,7 +130,7 @@ class ChatLoginTests {
 				assertThat(b.next()).startsWith("CONNECTED");
 				a.listen("ack", "/user/queue/canvas-ack");
 				b.subscribe(topic);
-				b.listen("preview", topic + "/preview");
+				b.preview("preview", topic + "/preview");
 				String create = """
 						{"type":"ELEMENT_CREATE","clientOperationId":"line","elementType":"STROKE","data":{"points":[[1,2]]}}
 						""";
@@ -345,6 +345,21 @@ class ChatLoginTests {
 
 		void listen(String id, String topic) {
 			ws.sendText("SUBSCRIBE\nid:" + id + "\ndestination:" + topic + "\n\n\0", true).join();
+		}
+
+		void unsubscribe(String id) {
+			ws.sendText("UNSUBSCRIBE\nid:" + id + "\n\n\0", true).join();
+		}
+
+		void preview(String id, String topic) throws InterruptedException {
+			listen(id, topic);
+			// 구독 등록과 본인의 JOIN 도착 순서는 보장되지 않는다.
+			for (int i = 0; i < 50; i++) {
+				broker.convertAndSend(topic, "probe");
+				String frame = frames.poll(100, TimeUnit.MILLISECONDS);
+				if (frame != null && frame.contains("probe")) return;
+			}
+			throw new AssertionError("Preview subscription not active");
 		}
 
 		void raw(String destination, String json) {
