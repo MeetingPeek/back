@@ -100,7 +100,7 @@ STOMP `CONNECT`와 채팅 HTTP 요청에 로그인 응답의 `Authorization: Bea
 | 제목 수정 | `PATCH /api/chatroom/{chatroomId}/meeting/{meetingId}` | `{"title":"수정한 제목"}` | 200 |
 | 회의 삭제 | `DELETE /api/chatroom/{chatroomId}/meeting/{meetingId}` | | 204 |
 
-멤버는 회의를 만들고 조회할 수 있으며, 제목 수정과 삭제는 워크스페이스 방장만 할 수 있습니다. 제목은 최대 150자입니다. 목록은 최근 수정순이며 각 회의는 `meetingId`, `chatroomId`, `title`, `creatorId`, `creatorNickname`, `createdAt`, `updatedAt`, `meetingChatId`를 반환합니다. 생성 응답에는 같은 정보와 초기 `canvas` 객체 `{"elements":[],"seq":0}`가 포함됩니다.
+멤버는 회의를 만들고 조회할 수 있습니다. 워크스페이스 방장과 현재 워크스페이스 멤버인 회의 작성자는 제목을 수정하고 회의를 삭제할 수 있습니다. 제목은 최대 150자입니다. 목록은 최근 수정순이며 각 회의는 `meetingId`, `chatroomId`, `title`, `creatorId`, `creatorNickname`, `createdAt`, `updatedAt`, `meetingChatId`를 반환합니다. 생성 응답에는 같은 정보와 초기 `canvas` 객체 `{"elements":[],"seq":0}`가 포함됩니다.
 
 ## 테스트와 종료
 

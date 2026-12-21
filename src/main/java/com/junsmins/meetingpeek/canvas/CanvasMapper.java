@@ -23,7 +23,6 @@ public interface CanvasMapper {
 
 	@Select("SELECT COALESCE(MAX(sequence_no), 0) FROM event WHERE meeting_id = #{meetingId}")
 	long lastSequence(int meetingId);
-
 	@Select(value = """
 			INSERT INTO canvas_element(meeting_id, type, data)
 			VALUES (#{meetingId}, #{type}, CAST(#{data} AS jsonb)) RETURNING element_id
