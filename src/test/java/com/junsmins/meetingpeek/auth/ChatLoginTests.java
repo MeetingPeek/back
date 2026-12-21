@@ -97,6 +97,10 @@ class ChatLoginTests {
 				rooms.respondToInvite(invite.inviteToken(), peer, ChatRoomService.InviteDecision.ACCEPT);
 				a.expectSilence();
 				b.expectSilence();
+				friends.remove(owner, peer);
+				assertThat(b.next()).contains("FRIEND_REMOVED", "\"userId\":" + owner,
+						"\"friendUserId\":" + peer);
+				a.expectSilence();
 			}
 		} finally {
 			rooms.delete(room, owner);

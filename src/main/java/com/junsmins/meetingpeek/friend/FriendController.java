@@ -52,6 +52,13 @@ class FriendController {
 		return friends.friends(tokens.userId(header));
 	}
 
+	@DeleteMapping("/{friendUserId}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void remove(@RequestHeader(name = "Authorization", required = false) String header,
+			@PathVariable @Positive int friendUserId) {
+		friends.remove(tokens.userId(header), friendUserId);
+	}
+
 	@ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
 			HandlerMethodValidationException.class, MethodArgumentTypeMismatchException.class})
 	@ResponseStatus(HttpStatus.BAD_REQUEST)

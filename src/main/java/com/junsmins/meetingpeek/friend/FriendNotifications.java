@@ -16,6 +16,7 @@ public class FriendNotifications {
 
 	record Received(String type, int requesterUserId, int receiverUserId, String loginId, String nickname) {}
 	record Decided(String type, int requesterUserId, int receiverUserId) {}
+	record Removed(String type, int userId, int friendUserId) {}
 
 	@TransactionalEventListener
 	public void send(Received event) {
@@ -25,5 +26,10 @@ public class FriendNotifications {
 	@TransactionalEventListener
 	public void send(Decided event) {
 		messaging.convertAndSendToUser(Integer.toString(event.requesterUserId()), QUEUE, event);
+	}
+
+	@TransactionalEventListener
+	public void send(Removed event) {
+		messaging.convertAndSendToUser(Integer.toString(event.friendUserId()), QUEUE, event);
 	}
 }
