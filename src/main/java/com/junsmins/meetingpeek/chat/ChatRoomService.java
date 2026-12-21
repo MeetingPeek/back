@@ -114,26 +114,57 @@ public class ChatRoomService {
 	public IssuedInvite invite(int roomId, int userId) {
 		lockRoom(roomId);
 		chat.requireMember(roomId, userId);
+		return issueInvite(roomId, userId, null);
+	}
 
+	@Transactional
+	public IssuedInvite inviteUser(int roomId, int userId, int receiver) {
+		lockRoom(roomId);
+		chat.requireMember(roomId, userId);
+		if (!rooms.areFriends(userId, receiver)) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "INVITE_NOT_FRIEND", "친구에게만 초대를 보낼 수 있습니다.");
+		}
+		if (rooms.findMember(roomId, receiver) != null) {
+			throw new ApiException(HttpStatus.CONFLICT, "CHATROOM_ALREADY_MEMBER", "이미 참여 중인 멤버입니다.");
+		}
+		if (rooms.hasPendingInvite(roomId, receiver)) {
+			throw new ApiException(HttpStatus.CONFLICT, "INVITE_PENDING", "이미 대기 중인 초대가 있습니다.");
+		}
+		var invite = issueInvite(roomId, userId, receiver);
+		events.publishEvent(new ChatRoomNotifications.InviteReceived("INVITE_RECEIVED", roomId, userId,
+				receiver, invite.inviteToken(), invite.expiresAt()));
+		return invite;
+	}
+
+	@Transactional(readOnly = true)
+	public List<ReceivedInvite> receivedInvites(int userId) {
+		requireActiveUser(userId);
+		return rooms.receivedInvites(userId).stream()
+				.map(i -> new ReceivedInvite(i.chatroomId(), i.name(), i.requesterUserId(), i.nickname(),
+						directToken(i.id()), i.expiresAt()))
+				.toList();
+	}
+
+	private IssuedInvite issueInvite(int roomId, int userId, Integer receiver) {
 		byte[] random = new byte[32];
 		RANDOM.nextBytes(random);
 		String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
 		OffsetDateTime expiresAt = now().plus(inviteTtl);
-		rooms.insertInvite(roomId, userId, hash(token), expiresAt);
-		return new IssuedInvite(roomId, token, expiresAt);
+		int id = rooms.insertInvite(roomId, userId, receiver, hash(token), expiresAt);
+		return new IssuedInvite(roomId, receiver == null ? token : directToken(id), expiresAt);
 	}
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public InvitePreview previewInvite(String token, int userId) {
 		requireActiveUser(userId);
-		ChatRoomMapper.Invite invite = visibleInvite(rooms.findInvite(tokenHash(token)), userId);
+		ChatRoomMapper.Invite invite = visibleInvite(rooms.findInvite(tokenHash(token, userId)), userId);
 		return new InvitePreview(findRoom(invite.chatroomId()), invite.expiresAt(), invite.status());
 	}
 
 	@Transactional
 	public InviteResponse respondToInvite(String token, int userId, InviteDecision decision) {
 		requireActiveUser(userId);
-		String tokenHash = tokenHash(token);
+		String tokenHash = tokenHash(token, userId);
 		ChatRoomMapper.Invite invite = visibleInvite(rooms.findInvite(tokenHash), userId);
 		int roomId = invite.chatroomId();
 		if (rooms.lockWorkspace(roomId) == null) {
@@ -163,6 +194,8 @@ public class ChatRoomService {
 
 		rooms.insertMember(roomId, userId);
 		rooms.respondToInvite(invite.invitationId(), userId, status);
+		// 링크로 먼저 입장해도 같은 방의 직접 초대를 대기 목록에 남기지 않는다.
+		if (invite.receiverUserId() == null) rooms.acceptPendingInvites(roomId, userId);
 		publish("MEMBER_JOINED", roomId, userId, rooms.listMembers(roomId));
 		return new InviteResponse(roomId, decision, rooms.findMember(roomId, userId));
 	}
@@ -210,7 +243,19 @@ public class ChatRoomService {
 				members.stream().map(ChatRoom.Member::userId).toList()));
 	}
 
-	private String tokenHash(String token) {
+	private static String directToken(int id) {
+		return "user-" + id;
+	}
+
+	private String tokenHash(String token, int userId) {
+		// 직접 초대 ID는 비밀이 아니다. 지정된 사용자에 한해 내부 조회 키로 변환한다.
+		if (token.matches("user-[1-9][0-9]{0,9}")) {
+			long id = Long.parseLong(token.substring(5));
+			if (id > Integer.MAX_VALUE) throw inviteNotFound();
+			String hash = rooms.directInviteHash((int) id, userId);
+			if (hash == null) throw inviteNotFound();
+			return hash;
+		}
 		if (!INVITE_TOKEN.matcher(token).matches()) {
 			throw inviteNotFound();
 		}
@@ -244,6 +289,9 @@ public class ChatRoomService {
 
 	public record IssuedInvite(int chatroomId, String inviteToken, OffsetDateTime expiresAt) {
 	}
+
+	public record ReceivedInvite(int chatroomId, String name, int requesterUserId, String nickname,
+			String inviteToken, OffsetDateTime expiresAt) {}
 
 	public record InvitePreview(ChatRoom room, OffsetDateTime expiresAt, String status) {
 	}

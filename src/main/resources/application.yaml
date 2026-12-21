@@ -20,6 +20,8 @@ spring:
     password: ${POSTGRES_PASSWORD}
 
 meetingpeek:
+  auth:
+    access-token-ttl-seconds: ${AUTH_ACCESS_TOKEN_TTL_SECONDS:43200}
   chat:
     jwt-secret-base64: ${CHAT_JWT_SECRET_BASE64:}
     allowed-origin: ${CHAT_ALLOWED_ORIGIN:http://localhost:5173}

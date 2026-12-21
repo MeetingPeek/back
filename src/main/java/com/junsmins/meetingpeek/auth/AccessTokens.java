@@ -16,11 +16,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class AccessTokens {
 	private final TokenMapper tokenMapper;
-	private static final long TTL = 900;
+	private final long ttlSeconds;
 	private final JwtEncoder encoder;
 	private final JwtDecoder decoder;
 
-	AccessTokens(@Value("${meetingpeek.chat.jwt-secret-base64}") String secret, TokenMapper tokenMapper) {
+	AccessTokens(@Value("${meetingpeek.chat.jwt-secret-base64}") String secret, TokenMapper tokenMapper,
+			@Value("${meetingpeek.auth.access-token-ttl-seconds}") long ttlSeconds) {
+		if (ttlSeconds <= 0) throw new IllegalArgumentException("access-token-ttl-seconds must be positive");
+		this.ttlSeconds = ttlSeconds;
 		this.tokenMapper = tokenMapper;
 		if (secret.isBlank()) {
 			encoder = null;
@@ -40,9 +43,9 @@ public class AccessTokens {
 		if (encoder == null) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_UNAVAILABLE", "인증 설정을 확인해 주세요.");
 		var now = Instant.now();
 		var claims = JwtClaimsSet.builder().id(UUID.randomUUID().toString()).subject(Integer.toString(id))
-				.issuedAt(now).expiresAt(now.plusSeconds(TTL)).build();
+				.issuedAt(now).expiresAt(now.plusSeconds(ttlSeconds)).build();
 		var header = JwsHeader.with(MacAlgorithm.HS256).build();
-		return new Token(encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue(), "Bearer", TTL);
+		return new Token(encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue(), "Bearer", ttlSeconds);
 	}
 
 	public int userId(String header) {

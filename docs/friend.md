@@ -28,3 +28,15 @@
 | 409 | FRIEND_REQUEST_ALREADY_PROCESSED | 이미 수락 또는 거절한 요청 |
 
 신청할 때는 두 회원 행을 사용자 번호 순으로 잠근 뒤 양방향 관계를 확인합니다. 수락·거절은 현재 사용자가 받은 PENDING 행에만 적용합니다. 기존 friend 테이블을 사용하며 별도 마이그레이션이 필요하지 않습니다.
+
+## STOMP 친구 알림
+
+`/ws` 연결 시 STOMP CONNECT 헤더에 `Authorization: Bearer <JWT>`를 넣고 `/user/queue/friend-events`를 구독합니다. 기존 REST 요청이 성공해 트랜잭션이 커밋되면 상대방의 개인 큐로 전송합니다.
+
+| 이벤트 | 알림을 받는 사람 | 예시 |
+| --- | --- | --- |
+| 신청 | 신청을 받은 23번 | `{"type":"FRIEND_REQUEST_RECEIVED","requesterUserId":12,"receiverUserId":23,"loginId":"minji","nickname":"민지"}` |
+| 수락 | 신청한 12번 | `{"type":"FRIEND_REQUEST_ACCEPTED","requesterUserId":12,"receiverUserId":23}` |
+| 거절 | 신청한 12번 | `{"type":"FRIEND_REQUEST_REJECTED","requesterUserId":12,"receiverUserId":23}` |
+
+`loginId`와 `nickname`은 신청자의 정보입니다. 재연결하면 `GET /api/friend/request`와 `GET /api/friend`로 최신 상태를 조회합니다. 친구 목록의 `userId`로 [워크스페이스 직접 초대](chatroom-invites.md)를 보낼 수 있습니다.

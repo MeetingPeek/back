@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import com.junsmins.meetingpeek.friend.FriendNotifications;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.EventListener;
@@ -157,6 +158,7 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 		if ("/user/queue/errors".equals(destination) || "/user/queue/chat-ack".equals(destination)
 				|| "/user/queue/canvas-ack".equals(destination)
 				|| ("/user" + ChatSocketController.MEETING_CHAT_ACK).equals(destination)
+				|| FriendNotifications.SUBSCRIPTION.equals(destination)
 				|| ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
 			return;
 		}

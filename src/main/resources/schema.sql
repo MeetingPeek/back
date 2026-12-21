@@ -57,13 +57,17 @@ CREATE TABLE IF NOT EXISTS chatting_room_invitation (
     invitation_id     INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     chatting_room_id  INT         NOT NULL REFERENCES work_space (chatting_room_id),
     requester_user_id INT         NOT NULL REFERENCES users (user_id), -- 초대 생성자
-    receiver_user_id  INT                  REFERENCES users (user_id), -- 초대 수락자
+    receiver_user_id  INT                  REFERENCES users (user_id), -- 직접 초대 대상자 또는 링크 응답자
     token_hash        CHAR(64)    NOT NULL UNIQUE,
     status            VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at        TIMESTAMPTZ NOT NULL,
     responded_at      TIMESTAMPTZ
 );
+
+CREATE INDEX IF NOT EXISTS idx_pending_room_invites
+    ON chatting_room_invitation (receiver_user_id, chatting_room_id, expires_at)
+    WHERE status = 'PENDING' AND receiver_user_id IS NOT NULL;
 
 -- 워크스페이스 공용 채팅 (회의 이벤트와 별도)
 CREATE TABLE IF NOT EXISTS chatting_message (

@@ -7,6 +7,8 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import com.junsmins.meetingpeek.chat.ChatRoomService;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
@@ -32,6 +34,8 @@ class FriendApiTests {
 	@Autowired MockMvc mvc;
 	@Autowired AuthService auth;
 	@Autowired FriendFixtures fixtures;
+	@Autowired ChatRoomService rooms;
+	@Autowired JdbcTemplate db;
 
 	@Mapper
 	interface FriendFixtures {
@@ -82,6 +86,54 @@ class FriendApiTests {
 
 	private ResultActions list(String path, User user) throws Exception {
 		return mvc.perform(get(path).header("Authorization", user.header())).andExpect(status().isOk());
+	}
+
+	private ResultActions direct(int room, User sender, User target) throws Exception {
+		return mvc.perform(post("/api/chatroom/" + room + "/invite/user").header("Authorization", sender.header())
+				.contentType("application/json").content("{\"userId\":" + target.id() + "}"));
+	}
+
+	private ResultActions decide(String token, User user, String decision) throws Exception {
+		return mvc.perform(post("/api/chatroom/invite/" + token).header("Authorization", user.header())
+				.contentType("application/json").content("{\"decision\":\"" + decision + "\"}"));
+	}
+
+	@Test
+	void onlyInvitedFriendCanViewAndConsumePendingInvite() throws Exception {
+		String inbox = "/api/chatroom/invites/received";
+		int room = rooms.create(a.id(), "team").chatroomId();
+		try {
+			send(b, a.login()).andExpect(status().isCreated());
+			direct(room, a, b).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVITE_NOT_FRIEND"));
+			respond(a, b.id(), true).andExpect(status().isOk());
+			direct(room, b, a).andExpect(status().isForbidden());
+			direct(room, a, b).andExpect(status().isCreated());
+			direct(room, a, b).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVITE_PENDING"));
+			String token = rooms.receivedInvites(b.id()).getFirst().inviteToken();
+			list(inbox, b).andExpect(jsonPath("$[0].name").value("team"))
+					.andExpect(jsonPath("$[0].requesterUserId").value(a.id()))
+					.andExpect(jsonPath("$[0].inviteToken").value(token));
+			list(inbox, c).andExpect(content().json("[]"));
+			list("/api/chatroom/invite/" + token, b).andExpect(jsonPath("$.status").value("PENDING"));
+			mvc.perform(get("/api/chatroom/invite/" + token).header("Authorization", a.header()))
+					.andExpect(status().isNotFound());
+			decide(token, c, "ACCEPT").andExpect(status().isNotFound());
+			decide(token, b, "REJECT").andExpect(status().isOk());
+			list(inbox, b).andExpect(content().json("[]"));
+			assertThat(rooms.members(room, a.id())).hasSize(1);
+			direct(room, a, b).andExpect(status().isCreated());
+			String expired = rooms.receivedInvites(b.id()).getFirst().inviteToken();
+			db.update("UPDATE chatting_room_invitation SET expires_at = now() WHERE chatting_room_id = ?", room);
+			list(inbox, b).andExpect(content().json("[]"));
+			decide(expired, b, "ACCEPT").andExpect(status().isGone());
+			direct(room, a, b).andExpect(status().isCreated());
+			String link = rooms.invite(room, a.id()).inviteToken();
+			decide(link, b, "ACCEPT").andExpect(status().isOk());
+			list(inbox, b).andExpect(content().json("[]"));
+			direct(room, a, b).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHATROOM_ALREADY_MEMBER"));
+		} finally {
+			rooms.delete(room, a.id());
+		}
 	}
 
 	@Test

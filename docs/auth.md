@@ -30,7 +30,11 @@ Java 21과 PostgreSQL을 준비하고 back/.env에 .env.example의 설정을 반
 | POST /api/user/logout | Bearer | 204 빈 응답 |
 | DELETE /api/user/me | Bearer | 204 빈 응답 |
 
-토큰 응답은 `{"accessToken":"<JWT>","tokenType":"Bearer","expiresIn":900}`입니다. 아이디는 64자, 닉네임은 100자, BCrypt 비밀번호는 UTF-8 기준 72바이트까지입니다. 공백만 있는 값은 허용하지 않습니다.
+토큰 응답의 기본 예시는 `{"accessToken":"<JWT>","tokenType":"Bearer","expiresIn":43200}`입니다.
+서버 설정 `meetingpeek.auth.access-token-ttl-seconds` 또는 환경 변수 `AUTH_ACCESS_TOKEN_TTL_SECONDS`에 양의 정수(초)를 지정합니다. 기본값은 12시간입니다.
+새로 발급하는 JWT의 `exp - iat`와 응답의 `expiresIn`에 같은 값을 적용합니다. 기존 토큰의 만료 시각은 그대로이며 로그아웃한 토큰은 `revoked_access_token`을 통해 즉시 차단합니다.
+
+아이디는 64자, 닉네임은 100자, BCrypt 비밀번호는 UTF-8 기준 72바이트까지입니다. 공백만 있는 값은 허용하지 않습니다.
 
 실패는 `{"code":"...","message":"..."}` 형식입니다. 400 INVALID_REQUEST, 401 SIGNUP_SESSION_INVALID 또는 INVALID_CREDENTIALS 또는 UNAUTHORIZED, 409 LOGIN_ID_ALREADY_EXISTS 또는 WORKSPACE_OWNER, 503 GOOGLE_AUTH_UNAVAILABLE 또는 AUTH_UNAVAILABLE을 처리합니다. 가입 아이디가 중복되면 같은 세션에서 수정 후 다시 제출합니다.
 

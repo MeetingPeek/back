@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import com.junsmins.meetingpeek.chat.ChatRoomService;
 import com.junsmins.meetingpeek.chat.ChatSendRequest;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import com.junsmins.meetingpeek.friend.FriendService;
 import com.junsmins.meetingpeek.meeting.MeetingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,17 +29,69 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
 		"CHAT_JWT_SECRET_BASE64=" + AuthTests.KEY, "CHAT_ALLOWED_ORIGIN=http://localhost:5173",
-		"server.address=127.0.0.1"})
+		"server.address=127.0.0.1", "meetingpeek.auth.access-token-ttl-seconds=7200"})
 class ChatLoginTests {
 	@Value("${local.server.port}") int port;
 	@Autowired AuthService auth;
 	@Autowired AccessTokens tokens;
 	@Autowired ChatRoomService rooms;
+	@Autowired FriendService friends;
 	@Autowired MeetingService meetings;
 	@Autowired MeetingEventLog meetingEvents;
 	@Autowired ObjectMapper json;
 	@Autowired JdbcTemplate db;
 	@Autowired SimpMessagingTemplate broker;
+
+	@Test
+	void friendAndInviteEventsReachTheirRecipientsAfterCommit() throws Exception {
+		int owner = participant(), peer = participant();
+		int room = rooms.create(owner, "team").chatroomId();
+		String login = UUID.randomUUID().toString();
+		try (var client = HttpClient.newHttpClient()) {
+			db.update("UPDATE users SET login_id=? WHERE user_id=?", login, peer);
+			db.update("UPDATE users SET login_id=? WHERE user_id=?", "owner-" + login, owner);
+			var token = tokens.issue(owner);
+			assertThat(token.expiresIn()).isEqualTo(7200);
+			String header = "Bearer " + token.accessToken();
+			var jwt = tokens.verify(header);
+			assertThat(jwt.getExpiresAt()).isEqualTo(jwt.getIssuedAt().plusSeconds(7200));
+			try (var a = new Socket(client, header);
+					var b = new Socket(client, "Bearer " + tokens.issue(peer).accessToken())) {
+				assertThat(a.next()).startsWith("CONNECTED");
+				assertThat(b.next()).startsWith("CONNECTED");
+				a.personal(owner, "friend-events");
+				b.personal(peer, "friend-events");
+				friends.request(owner, login);
+				assertThat(b.next()).contains("FRIEND_REQUEST_RECEIVED", "\"requesterUserId\":" + owner,
+						"\"loginId\":\"owner-" + login + "\"", "\"nickname\":\"tester\"");
+				friends.respond(peer, owner, false);
+				assertThat(a.next()).contains("FRIEND_REQUEST_REJECTED", "\"receiverUserId\":" + peer);
+				friends.request(owner, login);
+				assertThat(b.next()).contains("FRIEND_REQUEST_RECEIVED");
+				friends.respond(peer, owner, true);
+				assertThat(a.next()).contains("FRIEND_REQUEST_ACCEPTED");
+				a.personal(owner, "chatroom-events");
+				b.personal(peer, "chatroom-events");
+				var rejected = rooms.inviteUser(room, owner, peer);
+				assertThat(b.next()).contains("INVITE_RECEIVED", rejected.inviteToken());
+				rooms.respondToInvite(rejected.inviteToken(), peer, ChatRoomService.InviteDecision.REJECT);
+				a.expectSilence();
+				b.expectSilence();
+				var invite = rooms.inviteUser(room, owner, peer);
+				assertThat(b.next()).contains("INVITE_RECEIVED", invite.inviteToken());
+				rooms.respondToInvite(invite.inviteToken(), peer, ChatRoomService.InviteDecision.ACCEPT);
+				assertThat(a.next()).contains("MEMBER_JOINED", "\"userId\":" + peer);
+				assertThat(b.next()).contains("MEMBER_JOINED");
+				rooms.respondToInvite(invite.inviteToken(), peer, ChatRoomService.InviteDecision.ACCEPT);
+				a.expectSilence();
+				b.expectSilence();
+			}
+		} finally {
+			rooms.delete(room, owner);
+			db.update("DELETE FROM friend WHERE requester_user_id=?", owner);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
+		}
+	}
 
 	@Test
 	void meetingBroadcastsOnceAndStopsDeliveryWhenMemberLeaves() throws Exception {
@@ -280,6 +333,16 @@ class ChatLoginTests {
 
 		void raw(String destination, String json) {
 			ws.sendText("SEND\ndestination:" + destination + "\ncontent-type:application/json\n\n" + json + "\0", true).join();
+		}
+
+		void personal(int userId, String queue) throws InterruptedException {
+			listen(queue, "/user/queue/" + queue);
+			for (int i = 0; i < 50; i++) {
+				broker.convertAndSendToUser(Integer.toString(userId), "/queue/" + queue, "probe-" + queue);
+				String frame = frames.poll(100, TimeUnit.MILLISECONDS);
+				if (frame != null && frame.contains("probe-" + queue)) return;
+			}
+			throw new AssertionError("Subscription not active: " + queue);
 		}
 
 		void subscribe(String topic) throws InterruptedException {
