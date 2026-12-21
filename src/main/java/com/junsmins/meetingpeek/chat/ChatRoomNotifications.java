@@ -17,6 +17,27 @@ public class ChatRoomNotifications {
 
 	private final SimpMessagingTemplate messaging;
 
+	record DirectDelivery(int recipient, int roomId, ChatMessage message) {}
+	record DirectMessageReceived(String type, int chatroomId, int senderUserId, int messageId, String content,
+			OffsetDateTime at) {}
+	record DirectRead(int userId, DirectChatService.ReadState state) {}
+	record DirectChatRead(String type, int chatroomId, int messageId, long unreadCount) {}
+
+	@TransactionalEventListener
+	public void send(DirectDelivery event) {
+		var message = event.message();
+		messaging.convertAndSendToUser(Integer.toString(event.recipient()), QUEUE,
+				new DirectMessageReceived("DIRECT_MESSAGE_RECEIVED", event.roomId(), message.senderId(),
+						message.messageId(), message.content(), message.createdAt()));
+	}
+
+	@TransactionalEventListener
+	public void send(DirectRead event) {
+		var state = event.state();
+		messaging.convertAndSendToUser(Integer.toString(event.userId()), QUEUE,
+				new DirectChatRead("DIRECT_CHAT_READ", state.chatroomId(), state.messageId(), state.unreadCount()));
+	}
+
 	record DirectChatOpened(String type, int chatroomId, int requesterUserId, int receiverUserId) {}
 
 	@TransactionalEventListener

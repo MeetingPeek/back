@@ -13,6 +13,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.junsmins.meetingpeek.chat.ChatRoomService;
+import com.junsmins.meetingpeek.chat.DirectChatService;
+import com.junsmins.meetingpeek.chat.ChatService;
 import com.junsmins.meetingpeek.chat.ChatSendRequest;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
 import com.junsmins.meetingpeek.friend.FriendService;
@@ -35,6 +37,8 @@ class ChatLoginTests {
 	@Autowired AuthService auth;
 	@Autowired AccessTokens tokens;
 	@Autowired ChatRoomService rooms;
+	@Autowired DirectChatService directChats;
+	@Autowired ChatService chats;
 	@Autowired FriendService friends;
 	@Autowired MeetingService meetings;
 	@Autowired MeetingEventLog meetingEvents;
@@ -86,6 +90,43 @@ class ChatLoginTests {
 		} finally {
 			rooms.delete(room, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
+		}
+	}
+
+	@Test
+	void directMessageAndReadEventsReachOnlyTheRecipientAcrossTabs() throws Exception {
+		int sender = participant(), peer = participant();
+		friends.requestById(sender, peer);
+		friends.respond(peer, sender, true);
+		int room = directChats.open(sender, peer).chatroomId();
+		String token = "Bearer " + tokens.issue(peer).accessToken();
+		try (var client = HttpClient.newHttpClient();
+				var a = new Socket(client, "Bearer " + tokens.issue(sender).accessToken());
+				var b = new Socket(client, token); var tab = new Socket(client, token)) {
+			for (var socket : java.util.List.of(a, b, tab)) assertThat(socket.next()).startsWith("CONNECTED");
+			a.personal(sender, "chatroom-events");
+			b.personal(peer, "chatroom-events");
+			tab.personal(peer, "chatroom-events");
+			var message = new ChatSendRequest("hello", "one");
+			int id = chats.send(room, sender, message).event().payload().messageId();
+			chats.send(room, sender, message);
+			for (var socket : java.util.List.of(b, tab)) {
+				assertThat(socket.next()).contains("DIRECT_MESSAGE_RECEIVED", "\"messageId\":" + id,
+						"\"senderUserId\":" + sender, "\"content\":\"hello\"", "\"at\":");
+			}
+			directChats.read(room, peer, id);
+			directChats.read(room, peer, id);
+			for (var socket : java.util.List.of(b, tab)) {
+				assertThat(socket.next()).contains("DIRECT_CHAT_READ", "\"messageId\":" + id, "\"unreadCount\":0");
+				socket.expectSilence();
+			}
+			a.expectSilence();
+		} finally {
+			db.update("DELETE FROM chatting_message WHERE chatting_room_id=?", room);
+			db.update("DELETE FROM direct_chat WHERE chatting_room_id=?", room);
+			db.update("DELETE FROM chatting_room WHERE chatting_room_id=?", room);
+			db.update("DELETE FROM friend WHERE requester_user_id=?", sender);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", sender, peer);
 		}
 	}
 

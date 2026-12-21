@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -15,11 +16,13 @@ public class ChatService {
 
 	private final ChatMapper mapper;
 	private final ChatRoomMapper rooms;
+	private final ApplicationEventPublisher events;
 
 	@Transactional
 	public SendResult send(int roomId, int userId, ChatSendRequest request) {
+		Integer friendId = null;
 		if (mapper.lockRoomForSend(roomId, userId) == null) {
-			Integer friendId = mapper.lockDirectChatForSend(roomId, userId);
+			friendId = mapper.lockDirectChatForSend(roomId, userId);
 			if (friendId == null) {
 				throw forbidden();
 			}
@@ -32,6 +35,9 @@ public class ChatService {
 
 		ChatMessage inserted = mapper.insertMessage(roomId, userId, request);
 		if (inserted != null) {
+			if (friendId != null) {
+				events.publishEvent(new ChatRoomNotifications.DirectDelivery(friendId, roomId, inserted));
+			}
 			return new SendResult(ChatEvent.from(inserted), true);
 		}
 

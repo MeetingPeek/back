@@ -8,6 +8,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.junsmins.meetingpeek.chat.ChatRoomService;
+import com.junsmins.meetingpeek.chat.ChatService;
+import com.junsmins.meetingpeek.chat.ChatSendRequest;
+import com.junsmins.meetingpeek.chat.DirectChatService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
@@ -35,6 +38,8 @@ class FriendApiTests {
 	@Autowired AuthService auth;
 	@Autowired FriendFixtures fixtures;
 	@Autowired ChatRoomService rooms;
+	@Autowired ChatService chats;
+	@Autowired DirectChatService directChats;
 	@Autowired JdbcTemplate db;
 
 	@Mapper
@@ -112,6 +117,47 @@ class FriendApiTests {
 		list(sent, a).andExpect(jsonPath("$[0].receiverUserId").value(b.id()));
 		respond(b, a.id(), true).andExpect(status().isOk());
 		list(sent, a).andExpect(content().json("[]"));
+	}
+
+	private ResultActions read(User user, int roomId, int messageId) throws Exception {
+		return mvc.perform(post("/api/direct-chat/" + roomId + "/read").header("Authorization", user.header())
+				.contentType("application/json").content("{\"messageId\":" + messageId + "}"));
+	}
+
+	@Test
+	void directChatListOrdersByActivityAndReadNeverMovesBackwards() throws Exception {
+		String path = "/api/direct-chat";
+		mvc.perform(post(path + "/" + b.id()).header("Authorization", a.header())).andExpect(status().isForbidden());
+		for (User peer : List.of(b, c)) {
+			sendById(a, peer.id()).andExpect(status().isCreated());
+			respond(peer, a.id(), true).andExpect(status().isOk());
+		}
+		int room = directChats.open(a.id(), b.id()).chatroomId();
+		int other = directChats.open(a.id(), c.id()).chatroomId();
+		try {
+			list(path, a).andExpect(jsonPath("$[0].lastMessage").value(org.hamcrest.Matchers.nullValue()))
+					.andExpect(jsonPath("$[0].unreadCount").value(0));
+			int foreign = chats.send(other, c.id(), new ChatSendRequest("other", "one")).event().payload().messageId();
+			int first = chats.send(room, b.id(), new ChatSendRequest("first", "one")).event().payload().messageId();
+			int second = chats.send(room, b.id(), new ChatSendRequest("second", "two")).event().payload().messageId();
+			chats.send(room, a.id(), new ChatSendRequest("mine", "three"));
+			list(path, a).andExpect(jsonPath("$[0].chatroomId").value(room))
+					.andExpect(jsonPath("$[0].lastMessage.content").value("mine"))
+					.andExpect(jsonPath("$[0].lastMessage.senderUserId").value(a.id()))
+					.andExpect(jsonPath("$[0].lastMessage.at").isString())
+					.andExpect(jsonPath("$[0].unreadCount").value(2));
+			read(c, room, second).andExpect(status().isForbidden());
+			read(a, room, foreign).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DIRECT_MESSAGE_NOT_FOUND"));
+			read(a, room, first).andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(1));
+			read(a, room, second).andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(0));
+			read(a, room, first).andExpect(status().isOk()).andExpect(jsonPath("$.messageId").value(second));
+			list(path, a).andExpect(jsonPath("$[0].unreadCount").value(0)).andExpect(jsonPath("$[1].unreadCount").value(1));
+			list(path, b).andExpect(jsonPath("$[0].unreadCount").value(1));
+		} finally {
+			db.update("DELETE FROM chatting_message WHERE chatting_room_id IN (?,?)", room, other);
+			db.update("DELETE FROM direct_chat WHERE chatting_room_id IN (?,?)", room, other);
+			db.update("DELETE FROM chatting_room WHERE chatting_room_id IN (?,?)", room, other);
+		}
 	}
 
 	private ResultActions direct(int room, User sender, User target) throws Exception {
