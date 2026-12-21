@@ -9,6 +9,7 @@ REST 요청과 `/ws`의 STOMP CONNECT 프레임에 `Authorization: Bearer <JWT>`
 | `POST /api/chatroom/{chatroomId}/invite/user` | 방 멤버가 `{"userId":23}`으로 수락된 친구를 지정 | 201 |
 | `POST /api/chatroom/{chatroomId}/invite` | 기존 1회용 링크 발급, 본문 없음 | 201 |
 | `GET /api/chatroom/invites/received` | 내 미만료 PENDING 직접 초대만 최신순으로 조회 | 200 배열 |
+| `GET /api/chatroom/{chatroomId}/invites/pending` | 방 멤버가 해당 방의 미만료 PENDING 직접 초대를 최신순으로 조회 | 200 배열 |
 | `GET /api/chatroom/invite/{inviteToken}` | 초대 미리보기 | 200 `{room, expiresAt, status}` |
 | `POST /api/chatroom/invite/{inviteToken}` | `{"decision":"ACCEPT"}` 또는 `{"decision":"REJECT"}` | 200 `{chatroomId, decision, member}` |
 
@@ -26,6 +27,16 @@ REST 요청과 `/ws`의 STOMP CONNECT 프레임에 `Authorization: Bearer <JWT>`
 
 `inviteToken`은 가공하지 않고 미리보기와 응답 경로에 그대로 넣습니다. 직접 초대 식별자는 공유용 링크로 사용할 수 없습니다. 초대한 사람을 포함해 지정된 수신자 외에는 미리보기와 응답이 모두 404입니다. 링크 초대는 기존처럼 응답 전까지 수신자가 정해지지 않습니다.
 
+## 방별 대기 초대
+
+`GET /api/chatroom/7/invites/pending`은 방장과 일반 멤버 모두 조회할 수 있습니다. 링크 초대, 만료된 초대, 이미 응답한 초대는 제외합니다. 대기 중인 직접 초대가 없으면 200과 함께 `[]`를 반환합니다.
+
+```json
+[{"receiverUserId":23,"requesterUserId":12,"expiresAt":"2026-12-22T03:00:00Z"}]
+```
+
+`receiverUserId`는 초대받은 친구, `requesterUserId`는 초대한 멤버입니다. 방이 없으면 404 `CHATROOM_NOT_FOUND`, 방 멤버가 아니면 403 `CHAT_ACCESS_DENIED`를 반환합니다.
+
 ## 개인 알림
 
 `/user/queue/chatroom-events`를 구독합니다. 직접 초대가 커밋되면 수신자에게만 다음 이벤트를 보냅니다. 재접속 시 받은 목록을 다시 조회합니다.
@@ -42,9 +53,9 @@ REST 요청과 `/ws`의 STOMP CONNECT 프레임에 `Authorization: Bearer <JWT>`
 | --- | --- | --- |
 | 400 | BAD_REQUEST | 양수가 아닌 userId 등 잘못된 입력 |
 | 401 | CHAT_UNAUTHORIZED | 로그인 필요 |
-| 403 | CHAT_ACCESS_DENIED | 초대 생성자가 방 멤버가 아님 |
+| 403 | CHAT_ACCESS_DENIED | 초대 생성 또는 방별 대기 조회 요청자가 방 멤버가 아님 |
 | 403 | INVITE_NOT_FRIEND | 대상이 활성 친구가 아님 |
-| 404 | CHATROOM_NOT_FOUND | 초대할 방이 없음 |
+| 404 | CHATROOM_NOT_FOUND | 초대 생성 또는 방별 대기 조회 대상 방이 없음 |
 | 404 | INVITE_NOT_FOUND | 없는 초대 또는 다른 사용자의 초대 |
 | 409 | CHATROOM_ALREADY_MEMBER / INVITE_PENDING | 이미 멤버이거나 같은 방의 직접 초대 대기 중 |
 | 409 | CHATROOM_FULL / INVITE_ALREADY_USED | 수락 시 정원 10명 초과 또는 기존 응답과 충돌 |

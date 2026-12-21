@@ -107,6 +107,15 @@ public interface ChatRoomMapper {
 			""")
 	boolean hasPendingInvite(@Param("roomId") int roomId, @Param("receiver") int receiver);
 
+	@Select("""
+			SELECT receiver_user_id, requester_user_id, expires_at
+			FROM chatting_room_invitation
+			WHERE chatting_room_id = #{roomId} AND receiver_user_id IS NOT NULL
+			  AND status = 'PENDING' AND expires_at > now()
+			ORDER BY created_at DESC, invitation_id DESC
+			""")
+	List<ChatRoomService.PendingDirectInvite> pendingInvites(int roomId);
+
 	@Select(value = """
 			INSERT INTO chatting_room_invitation
 				(chatting_room_id, requester_user_id, receiver_user_id, token_hash, expires_at)
