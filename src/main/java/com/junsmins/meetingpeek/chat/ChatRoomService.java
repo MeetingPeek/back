@@ -190,6 +190,13 @@ public class ChatRoomService {
 
 		if (decision == InviteDecision.REJECT) {
 			rooms.respondToInvite(invite.invitationId(), userId, status);
+			// 링크 초대도 응답 후에는 수신자가 기록되므로 잠금 시점의 값으로 구분한다.
+			if (invite.receiverUserId() != null) {
+				var notification = new ChatRoomNotifications.InviteRejected("INVITE_REJECTED", roomId,
+						invite.requesterUserId(), userId);
+				events.publishEvent(new ChatRoomNotifications.RoomRejection(notification,
+						rooms.listMembers(roomId).stream().map(ChatRoom.Member::userId).toList()));
+			}
 			return new InviteResponse(roomId, decision, null);
 		}
 		if (member != null) {

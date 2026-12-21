@@ -47,6 +47,12 @@ REST 요청과 `/ws`의 STOMP CONNECT 프레임에 `Authorization: Bearer <JWT>`
 
 어느 경로로든 새 멤버가 입장하면 본인을 포함한 방 멤버에게 `{"type":"MEMBER_JOINED","chatroomId":7,"userId":23}`을 한 번 보냅니다. 링크로 먼저 입장하면 같은 방의 유효한 직접 초대도 수락 처리합니다. 거절 시 `member`는 null이며 입장 알림은 없습니다.
 
+직접 초대 거절이 커밋되면 해당 방 멤버 전원에게 같은 큐로 다음 이벤트를 한 번 보냅니다. 링크 초대 거절이나 동일한 거절 요청의 재시도에는 보내지 않습니다. 수락 시에는 기존 `MEMBER_JOINED`만 보냅니다.
+
+```json
+{"type":"INVITE_REJECTED","chatroomId":7,"requesterUserId":12,"receiverUserId":23}
+```
+
 ## 오류
 
 | HTTP | 코드 | 조건 |
