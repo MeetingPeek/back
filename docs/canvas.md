@@ -54,7 +54,7 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 | SUBSCRIBE | /user/queue/canvas-ack | 전송 세션의 성공·실패 응답 |
 | SUBSCRIBE | /user/queue/errors | 본문 변환 오류 및 미리보기 오류 |
 | SEND | /app/meeting/34/element | 아래 확정 작업 중 하나 |
-| SEND / SUBSCRIBE | /app/meeting/34/preview → /topic/meeting/34/preview | 저장하지 않는 커서와 펜 |
+| SEND / SUBSCRIBE | /app/meeting/34/preview → /topic/meeting/34/preview | 커서와 펜 미리보기, 서버가 보내는 접속·퇴장 알림 |
 
 ```jsonl
 {"type":"ELEMENT_CREATE","clientOperationId":"a1","elementType":"MEMO","data":{"text":"안건"}}
@@ -73,6 +73,25 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 ```
 
 미리보기는 서버가 who를 붙인다. 캔버스 절대좌표를 한 묶음에 최대 64점씩 보내고, 완료 시 같은 strokeId를 clientOperationId로 사용해 상대좌표 STROKE를 생성한다. 확정 이벤트의 who와 payload.clientOperationId로 임시 선을 제거한다. 취소할 때만 STROKE_CANCEL을 보낸다. 최종 획은 최대 2,000점, 글은 10,000자, STOMP 프레임은 128 KiB 이하다.
+
+### 회의 접속자
+
+로그인한 워크스페이스 멤버는 `GET /api/meetings/{meetingId}/participants`에 `Authorization: Bearer <JWT>`를 보내 현재 접속자를 조회한다. 해당 회의의 `/topic/meeting/{meetingId}/preview` 구독자만 사용자 ID 오름차순으로 반환한다. 접속자가 없으면 200과 함께 `[]`를 반환한다. 비멤버는 403 `FORBIDDEN`, 존재하지 않는 회의는 404 `NOT_FOUND`다.
+
+```json
+[{"userId":12},{"userId":23}]
+```
+
+같은 preview 채널로 서버가 보내는 접속·퇴장 이벤트는 다음과 같다. `who`는 인증된 사용자 ID다.
+
+```jsonl
+{"type":"JOIN","who":23}
+{"type":"LEAVE","who":23}
+```
+
+- 한 사용자가 같은 회의의 preview를 처음 구독하면 JOIN, 마지막 구독을 해제하거나 마지막 연결이 끊기면 LEAVE를 보낸다. 여러 탭이나 같은 탭의 여러 구독은 한 명으로 집계한다.
+- 구독 후 목록을 조회하고, 조회 중 받은 JOIN은 사용자 ID로 추가하고 LEAVE는 제거한다. 본인의 JOIN 수신 여부에 의존하지 않는다. 재연결하면 다시 구독한 뒤 목록을 조회한다.
+- 접속 상태는 서버 한 대의 메모리에서 관리한다. JOIN과 LEAVE는 클라이언트가 전송하지 않으며 저장하거나 seq를 부여하지 않는다.
 
 ## 화면 동기화 및 복기
 
