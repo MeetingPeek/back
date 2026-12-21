@@ -41,6 +41,68 @@ class ChatLoginTests {
 	@Autowired SimpMessagingTemplate broker;
 
 	@Test
+	void meetingBroadcastsOnceAndStopsDeliveryWhenMemberLeaves() throws Exception {
+		int owner = participant(), peer = participant();
+		int room = rooms.create(owner, "실시간").chatroomId();
+		try (var client = HttpClient.newHttpClient()) {
+			int meeting = meetings.create(room, owner, "회의").meeting().meetingId();
+			String topic = "/topic/meeting/" + meeting;
+			String send = "/app/meeting/" + meeting;
+			String token = "Bearer " + tokens.issue(peer).accessToken();
+			try (var stranger = new Socket(client, token)) {
+				assertThat(stranger.next()).startsWith("CONNECTED");
+				stranger.listen("bad", topic);
+				assertThat(stranger.next()).startsWith("ERROR");
+			}
+			db.update("INSERT INTO work_space_member(chatting_room_id,user_id) VALUES (?,?)", room, peer);
+			try (var a = new Socket(client, "Bearer " + tokens.issue(owner).accessToken());
+					var b = new Socket(client, token)) {
+				assertThat(a.next()).startsWith("CONNECTED");
+				assertThat(b.next()).startsWith("CONNECTED");
+				a.listen("ack", "/user/queue/canvas-ack");
+				b.subscribe(topic);
+				b.listen("preview", topic + "/preview");
+				String create = """
+						{"type":"ELEMENT_CREATE","clientOperationId":"line","elementType":"STROKE","data":{"points":[[1,2]]}}
+						""";
+				a.raw(send + "/element", create);
+				assertThat(a.next()).contains("canvas-ack", "ELEMENT_CREATE");
+				assertThat(b.next()).contains("ELEMENT_CREATE", "\"seq\":1", "\"who\":" + owner);
+				a.raw(send + "/element", create);
+				assertThat(a.next()).contains("canvas-ack", "\"seq\":1");
+				a.raw(send + "/preview", """
+						{"type":"STROKE_PREVIEW","strokeId":"s2","chunk":0,"points":[[10,11]]}
+						""");
+				assertThat(b.next()).contains("STROKE_PREVIEW", "\"who\":" + owner).doesNotContain("\"seq\"");
+				a.raw(send + "/preview", """
+						{"type":"CURSOR","points":[[0,5]]}
+						""");
+				assertThat(b.next()).contains("CURSOR");
+				meetingEvents.chat(meeting, owner, () -> db.queryForObject("""
+						INSERT INTO meeting_chat_message(meeting_id, meeting_chat_sender_id, content)
+						VALUES (?, ?, 'test') RETURNING meeting_chat_id
+						""", Integer.class, meeting, owner));
+				assertThat(b.next()).contains("\"seq\":2", "\"type\":\"CHAT\"");
+				db.update("DELETE FROM work_space_member WHERE chatting_room_id=? AND user_id=?", room, peer);
+				b.listen("ack", "/user/queue/canvas-ack");
+				b.raw(send + "/element", create);
+				assertThat(b.next()).contains("FORBIDDEN");
+				a.raw(send + "/element", create.replace("line", "second"));
+				assertThat(a.next()).contains("\"seq\":3");
+				assertThat(b.frames.poll(500, TimeUnit.MILLISECONDS)).isNull();
+			}
+		} finally {
+			rooms.delete(room, owner);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
+		}
+	}
+
+	private int participant() {
+		return db.queryForObject("INSERT INTO users(nickname, google_sub, status) VALUES ('tester', ?, 'ACTIVE') RETURNING user_id",
+				Integer.class, UUID.randomUUID().toString());
+	}
+
+	@Test
 	void logoutBlocksOnlyTheRevokedLoginOnHttpAndLiveSockets() throws Exception {
 		String login = UUID.randomUUID().toString();
 		int id = auth.google(new GoogleIdentity.Identity(login, "chat@example.org", true)).userId();
@@ -210,6 +272,14 @@ class ChatLoginTests {
 			ws = client.newWebSocketBuilder().subprotocols("v12.stomp").header("Origin", "http://localhost:5173")
 					.buildAsync(URI.create("ws://127.0.0.1:" + port + "/ws"), this).join();
 			ws.sendText("CONNECT\naccept-version:1.2\nhost:localhost\nAuthorization:" + header + "\n\n\0", true).join();
+		}
+
+		void listen(String id, String topic) {
+			ws.sendText("SUBSCRIBE\nid:" + id + "\ndestination:" + topic + "\n\n\0", true).join();
+		}
+
+		void raw(String destination, String json) {
+			ws.sendText("SEND\ndestination:" + destination + "\ncontent-type:application/json\n\n" + json + "\0", true).join();
 		}
 
 		void subscribe(String topic) throws InterruptedException {
