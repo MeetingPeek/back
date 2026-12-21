@@ -14,14 +14,16 @@ import org.apache.ibatis.annotations.Update;
 public interface FriendMapper {
 	record Member(int userId, String loginId, String nickname) {}
 	record Incoming(int requesterUserId, String loginId, String nickname, OffsetDateTime createdAt) {}
+	record Sent(int receiverUserId, OffsetDateTime createdAt) {}
 
 	// 서로 동시에 신청해도 같은 순서로 두 사용자를 잠근 뒤 관계를 확인한다.
 	@Select("""
 			SELECT user_id, login_id, nickname FROM users
-			WHERE status='ACTIVE' AND (user_id=#{sender} OR login_id=#{loginId})
+			WHERE status='ACTIVE' AND (user_id=#{sender} OR login_id=#{loginId} OR user_id=#{receiver})
 			ORDER BY user_id FOR UPDATE
 			""")
-	List<Member> lockParticipants(@Param("sender") int sender, @Param("loginId") String loginId);
+	List<Member> lockParticipants(@Param("sender") int sender, @Param("loginId") String loginId,
+			@Param("receiver") Integer receiver);
 
 	@Select("""
 			SELECT EXISTS (SELECT 1 FROM friend WHERE status IN ('PENDING', 'ACCEPTED')
@@ -44,6 +46,13 @@ public interface FriendMapper {
 			ORDER BY f.created_at DESC, u.user_id
 			""")
 	List<Incoming> incoming(@Param("userId") int userId);
+
+	@Select("""
+			SELECT f.receiver_user_id, f.created_at FROM friend f JOIN users u ON u.user_id=f.receiver_user_id
+			WHERE f.requester_user_id=#{userId} AND f.status='PENDING' AND u.status='ACTIVE'
+			ORDER BY f.created_at DESC, f.receiver_user_id
+			""")
+	List<Sent> sent(int userId);
 
 	@Update("""
 			UPDATE friend SET status=#{status}, responded_at=now()

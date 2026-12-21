@@ -111,7 +111,7 @@ class ChatLoginTests {
 				assertThat(b.next()).startsWith("CONNECTED");
 				a.personal(owner, "friend-events");
 				b.personal(peer, "friend-events");
-				friends.request(owner, login);
+				friends.requestById(owner, peer);
 				assertThat(b.next()).contains("FRIEND_REQUEST_RECEIVED", "\"requesterUserId\":" + owner,
 						"\"loginId\":\"owner-" + login + "\"", "\"nickname\":\"tester\"");
 				friends.respond(peer, owner, false);

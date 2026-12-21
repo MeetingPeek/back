@@ -92,6 +92,28 @@ class FriendApiTests {
 		return mvc.perform(delete(FRIEND + "/" + targetId).header("Authorization", user.header()));
 	}
 
+	private ResultActions sendById(User user, int id) throws Exception {
+		return mvc.perform(post(REQUEST + "/user").header("Authorization", user.header())
+				.contentType("application/json").content("{\"userId\":" + id + "}"));
+	}
+
+	@Test
+	void userIdRequestsShareRulesAndSentShowsOnlyPending() throws Exception {
+		String sent = REQUEST + "/sent";
+		sendById(a, a.id()).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		sendById(a, Integer.MAX_VALUE).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));
+		sendById(a, b.id()).andExpect(status().isCreated()).andExpect(jsonPath("$.receiverUserId").value(b.id()));
+		send(b, a.login()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("FRIEND_REQUEST_CONFLICT"));
+		list(sent, a).andExpect(jsonPath("$[0].receiverUserId").value(b.id())).andExpect(jsonPath("$[0].createdAt").isString());
+		list(sent, b).andExpect(content().json("[]"));
+		respond(b, a.id(), false).andExpect(status().isOk());
+		list(sent, a).andExpect(content().json("[]"));
+		send(a, b.login()).andExpect(status().isCreated());
+		list(sent, a).andExpect(jsonPath("$[0].receiverUserId").value(b.id()));
+		respond(b, a.id(), true).andExpect(status().isOk());
+		list(sent, a).andExpect(content().json("[]"));
+	}
+
 	private ResultActions direct(int room, User sender, User target) throws Exception {
 		return mvc.perform(post("/api/chatroom/" + room + "/invite/user").header("Authorization", sender.header())
 				.contentType("application/json").content("{\"userId\":" + target.id() + "}"));

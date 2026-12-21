@@ -16,6 +16,18 @@
 
 두 목록 모두 결과가 없으면 `[]`입니다. 거절 후 재신청을 허용합니다. 거절한 요청은 목록에서 사라지고 기존과 같은 방향으로 재신청하면 해당 행을 다시 PENDING으로 바꿉니다.
 
+## 워크스페이스 멤버에게 신청
+
+`POST /api/friend/request/user`에 멤버 목록에서 받은 `{"userId":23}`을 보냅니다. 로그인 아이디로 보내는 기존 경로와 똑같이 처리하며 성공하면 201과 `{"requesterUserId":5,"receiverUserId":23,"status":"PENDING"}`을 반환합니다. 상대방에게 기존 `FRIEND_REQUEST_RECEIVED`가 전달됩니다.
+
+`GET /api/friend/request/sent`는 내가 보낸 대기 요청을 최신순으로 반환합니다. 두 신청 경로 모두 포함하며 수락·거절된 요청은 제외합니다. 결과가 없으면 200과 `[]`를 반환합니다.
+
+```json
+[{"receiverUserId":23,"createdAt":"2026-12-22T03:00:00Z"}]
+```
+
+새로고침하거나 재연결할 때 멤버의 `userId`와 보낸 목록의 `receiverUserId`를 비교해 ‘요청 보냄’을 표시합니다. 수락·거절 알림을 받으면 해당 ID를 대기 목록에서 제거합니다. 이미 받은 신청은 기존 `GET /api/friend/request`의 `requesterUserId`로 구분합니다.
+
 ## 친구 삭제
 
 `DELETE /api/friend/{friendUserId}`의 경로에는 친구 목록에서 받은 상대방의 `userId`를 넣습니다. 요청 본문은 없고 성공하면 `204 No Content`를 반환합니다. 친구 관계의 양쪽 목록에서 서로가 사라지며, 이후 다시 친구 신청을 보낼 수 있습니다.
