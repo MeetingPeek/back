@@ -78,7 +78,7 @@ class AuthTests {
 	private String signup() throws Exception {
 		var session = callback("auth-test-sub", "/signup");
 		var response = mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM))
-				.andExpect(status().isCreated()).andExpect(jsonPath("$.expiresIn").value(900))
+				.andExpect(status().isCreated()).andExpect(jsonPath("$.expiresIn").value(43200))
 				.andExpect(jsonPath("$.tokenType").value("Bearer")).andReturn().getResponse();
 		return json.readTree(response.getContentAsByteArray()).get("accessToken").asString();
 	}
@@ -91,6 +91,7 @@ class AuthTests {
 		assertThat(jwt.getHeaders().get("alg")).isEqualTo("HS256");
 		assertThat(jwt.getSubject()).matches("[1-9][0-9]*");
 		assertThat(jwt.getExpiresAt()).isAfter(Instant.now());
+		assertThat(jwt.getExpiresAt()).isEqualTo(jwt.getIssuedAt().plusSeconds(43200));
 		String header = "Bearer " + token;
 		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.nickname").value("지호")).andExpect(jsonPath("$.passwordHash").doesNotExist());
