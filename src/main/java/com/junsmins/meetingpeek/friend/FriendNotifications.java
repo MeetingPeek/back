@@ -1,19 +1,18 @@
 package com.junsmins.meetingpeek.friend;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 @Component
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class FriendNotifications {
 	private static final String QUEUE = "/queue/friend-events";
 	public static final String SUBSCRIPTION = "/user" + QUEUE;
 
 	private final SimpMessagingTemplate messaging;
-
-	FriendNotifications(SimpMessagingTemplate messaging) {
-		this.messaging = messaging;
-	}
 
 	record Received(String type, int requesterUserId, int receiverUserId, String loginId, String nickname) {}
 	record Decided(String type, int requesterUserId, int receiverUserId) {}

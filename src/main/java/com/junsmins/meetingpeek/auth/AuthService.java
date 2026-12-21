@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -11,16 +13,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class AuthService {
 	private final UserMapper users;
 	private final AccessTokens tokens;
 	private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
 	private final String dummyHash = passwords.encode(UUID.randomUUID().toString());
-
-	AuthService(UserMapper users, AccessTokens tokens) {
-		this.users = users;
-		this.tokens = tokens;
-	}
 
 	UserMapper.GoogleAccount google(GoogleIdentity.Identity identity) {
 		return users.upsertGoogleAccount(identity.sub(), identity.email());

@@ -7,6 +7,8 @@ import com.junsmins.meetingpeek.common.error.ApiErrorResponse;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -19,6 +21,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import tools.jackson.databind.JsonNode;
 
 @Controller
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class CanvasSocketController {
 	public record Ack(int meetingId, String clientOperationId, MeetingEvent event, ApiErrorResponse error) {}
 	public record Preview(String type, String strokeId, Integer chunk, JsonNode points) {}
@@ -28,13 +31,6 @@ public class CanvasSocketController {
 	private final CanvasEdits edits;
 	private final MeetingEventLog log;
 	private final SimpMessagingTemplate broker;
-
-	CanvasSocketController(ChatAuthentication auth, CanvasEdits edits, MeetingEventLog log, SimpMessagingTemplate broker) {
-		this.auth = auth;
-		this.edits = edits;
-		this.log = log;
-		this.broker = broker;
-	}
 
 	@MessageMapping("/meeting/{meetingId}/element")
 	@SendToUser(destinations = "/queue/canvas-ack", broadcast = false)

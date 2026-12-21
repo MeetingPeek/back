@@ -3,21 +3,19 @@ package com.junsmins.meetingpeek.chat;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 @Component
+@RequiredArgsConstructor
 public class ChatRoomNotifications {
 
 	static final String QUEUE = "/queue/chatroom-events";
 	static final String SUBSCRIPTION = "/user" + QUEUE;
 
 	private final SimpMessagingTemplate messaging;
-
-	public ChatRoomNotifications(SimpMessagingTemplate messaging) {
-		this.messaging = messaging;
-	}
 
 	record InviteReceived(String type, int chatroomId, int requesterUserId, int receiverUserId,
 			String inviteToken, OffsetDateTime expiresAt) {}

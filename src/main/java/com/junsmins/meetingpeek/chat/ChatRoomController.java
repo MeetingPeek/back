@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,15 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/chatroom")
+@RequiredArgsConstructor
 public class ChatRoomController {
 
 	private final ChatAuthentication authentication;
 	private final ChatRoomService rooms;
-
-	public ChatRoomController(ChatAuthentication authentication, ChatRoomService rooms) {
-		this.authentication = authentication;
-		this.rooms = rooms;
-	}
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
