@@ -28,6 +28,14 @@ public class ChatRoomController {
 
 	private final ChatAuthentication authentication;
 	private final ChatRoomService rooms;
+	private final WorkspacePresence presence;
+
+	@GetMapping("/{chatroomId}/presence")
+	public List<WorkspacePresence.Status> presence(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId) {
+		return presence.snapshot(chatroomId, rooms.members(chatroomId, userId(authorization)));
+	}
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)

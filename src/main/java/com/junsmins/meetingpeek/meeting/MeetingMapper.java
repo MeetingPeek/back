@@ -38,6 +38,9 @@ public interface MeetingMapper {
 	@Insert("INSERT INTO meeting_chat (meeting_id) VALUES (#{meetingId})")
 	void insertChat(int meetingId);
 
+	@Select("SELECT chatting_room_id FROM meeting WHERE meeting_id=#{meetingId}")
+	Integer workspaceId(int meetingId);
+
 	@Select(MEETINGS + "ORDER BY m.updated_at DESC, m.meeting_id DESC")
 	List<Meeting> list(int roomId);
 

@@ -135,6 +135,8 @@ class FriendApiTests {
 		}
 		mvc.perform(get(path).header("Authorization", a.header()))
 				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CHATROOM_NOT_FOUND"));
+		mvc.perform(get("/api/chatroom/" + room + "/presence").header("Authorization", a.header()))
+				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CHATROOM_NOT_FOUND"));
 	}
 
 	@Test

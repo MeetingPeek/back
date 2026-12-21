@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import com.junsmins.meetingpeek.chat.ChatAuthentication;
+import com.junsmins.meetingpeek.chat.WorkspacePresence;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
@@ -27,6 +28,7 @@ class MeetingPresence {
 
 	private final SimpMessagingTemplate broker;
 	private final MeetingEventLog meetings;
+	private final WorkspacePresence workspace;
 	// STOMP 구독 ID는 세션 안에서만 고유하다. 같은 사용자의 다른 탭도 각각 집계한다.
 	private final Map<String, Map<String, Subscription>> sessions = new HashMap<>();
 	private final Map<Integer, Map<Integer, Integer>> counts = new HashMap<>();
@@ -55,6 +57,7 @@ class MeetingPresence {
 		var users = counts.computeIfAbsent(meetingId, key -> new HashMap<>());
 		if (users.merge(user.userId(), 1, Integer::sum) == 1) {
 			broker.convertAndSend(destination, new Change("JOIN", user.userId()));
+			workspace.joinMeeting(user.userId(), meetingId);
 		}
 	}
 
@@ -81,5 +84,6 @@ class MeetingPresence {
 		users.remove(sub.userId());
 		if (users.isEmpty()) counts.remove(sub.meetingId());
 		broker.convertAndSend("/topic/meeting/" + sub.meetingId() + "/preview", new Change("LEAVE", sub.userId()));
+		workspace.leaveMeeting(sub.userId(), sub.meetingId());
 	}
 }
