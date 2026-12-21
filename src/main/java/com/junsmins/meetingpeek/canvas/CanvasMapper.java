@@ -36,12 +36,14 @@ public interface CanvasMapper {
 			UPDATE canvas_element SET data = data || CAST(#{patch} AS jsonb),
 			       version = version + 1, updated_at = clock_timestamp()
 			WHERE meeting_id = #{meetingId} AND element_id = #{id} AND deleted_at IS NULL
+			  AND version = COALESCE(#{baseVersion,jdbcType=INTEGER}, version)
 			""")
-	int patch(int meetingId, int id, String patch);
+	int patch(int meetingId, int id, String patch, Integer baseVersion);
 
 	@Update("""
 			UPDATE canvas_element SET deleted_at = clock_timestamp(), updated_at = clock_timestamp()
 			WHERE meeting_id = #{meetingId} AND element_id = #{id} AND deleted_at IS NULL
+			  AND version = #{baseVersion}
 			""")
-	int delete(int meetingId, int id);
+	int delete(int meetingId, int id, int baseVersion);
 }
