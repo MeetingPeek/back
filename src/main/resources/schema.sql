@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS friend (
     PRIMARY KEY (requester_user_id, receiver_user_id)
 );
 
--- 채팅방 = 워크스페이스의 본체
+-- 워크스페이스와 1:1 채팅이 공유하는 채팅방
 CREATE TABLE IF NOT EXISTS chatting_room (
     chatting_room_id   INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     chatting_room_name VARCHAR(100) NOT NULL,
@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS chatting_room (
 CREATE TABLE IF NOT EXISTS work_space (
     chatting_room_id INT PRIMARY KEY REFERENCES chatting_room (chatting_room_id)
 );
+
+-- 항상 작은 사용자 ID를 먼저 저장해 친구 쌍마다 하나의 방만 둔다.
+CREATE TABLE IF NOT EXISTS direct_chat (
+    chatting_room_id INT PRIMARY KEY REFERENCES chatting_room (chatting_room_id),
+    first_user_id    INT NOT NULL REFERENCES users (user_id),
+    second_user_id   INT NOT NULL REFERENCES users (user_id),
+    CHECK (first_user_id < second_user_id),
+    UNIQUE (first_user_id, second_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_direct_chat_second_user ON direct_chat (second_user_id);
 
 CREATE TABLE IF NOT EXISTS work_space_member (
     chatting_room_id INT         NOT NULL REFERENCES work_space (chatting_room_id),
@@ -69,7 +79,7 @@ CREATE INDEX IF NOT EXISTS idx_pending_room_invites
     ON chatting_room_invitation (receiver_user_id, chatting_room_id, expires_at)
     WHERE status = 'PENDING' AND receiver_user_id IS NOT NULL;
 
--- 워크스페이스 공용 채팅 (회의 이벤트와 별도)
+-- 워크스페이스 공용 채팅과 1:1 채팅 (회의 이벤트와 별도)
 CREATE TABLE IF NOT EXISTS chatting_message (
     chat_id            INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     chatting_room_id   INT         NOT NULL REFERENCES chatting_room (chatting_room_id),

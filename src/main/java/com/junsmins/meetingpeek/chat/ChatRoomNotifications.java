@@ -17,6 +17,14 @@ public class ChatRoomNotifications {
 
 	private final SimpMessagingTemplate messaging;
 
+	record DirectChatOpened(String type, int chatroomId, int requesterUserId, int receiverUserId) {}
+
+	@TransactionalEventListener
+	public void send(DirectChatOpened event) {
+		messaging.convertAndSendToUser(Integer.toString(event.requesterUserId()), QUEUE, event);
+		messaging.convertAndSendToUser(Integer.toString(event.receiverUserId()), QUEUE, event);
+	}
+
 	record InviteReceived(String type, int chatroomId, int requesterUserId, int receiverUserId,
 			String inviteToken, OffsetDateTime expiresAt) {}
 

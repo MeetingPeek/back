@@ -9,9 +9,14 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface ChatMapper {
 
-	String MEMBERSHIP = """
+	String WORKSPACE_MEMBERSHIP = """
 			FROM work_space_member wm JOIN users u ON u.user_id = wm.user_id
 			WHERE wm.chatting_room_id = #{roomId} AND wm.user_id = #{userId} AND u.status = 'ACTIVE'
+			""";
+	String DIRECT_MEMBERSHIP = """
+			FROM direct_chat d JOIN users u ON u.user_id = #{userId}
+			WHERE d.chatting_room_id = #{roomId} AND u.status = 'ACTIVE'
+			AND (d.first_user_id = u.user_id OR d.second_user_id = u.user_id)
 			""";
 
 	String ROOM_MESSAGES = """
@@ -19,7 +24,7 @@ public interface ChatMapper {
 			FROM chatting_message WHERE chatting_room_id = #{roomId}
 			""";
 
-	@Select("SELECT EXISTS (SELECT 1 " + MEMBERSHIP + ")")
+	@Select("SELECT EXISTS (SELECT 1 " + WORKSPACE_MEMBERSHIP + " UNION ALL SELECT 1 " + DIRECT_MEMBERSHIP + ")")
 	boolean isMember(@Param("roomId") int roomId, @Param("userId") int userId);
 
 	// 방 관리와 같은 행을 먼저 잠가 전송과 멤버 변경이 겹치지 않게 한다.
@@ -27,8 +32,13 @@ public interface ChatMapper {
 			SELECT ws.chatting_room_id FROM work_space ws
 			WHERE ws.chatting_room_id = #{roomId} AND EXISTS (
 			SELECT 1
-			""" + MEMBERSHIP + ") FOR UPDATE OF ws")
+			""" + WORKSPACE_MEMBERSHIP + ") FOR UPDATE OF ws")
 	Integer lockRoomForSend(@Param("roomId") int roomId, @Param("userId") int userId);
+
+	@Select("""
+			SELECT CASE WHEN d.first_user_id = #{userId} THEN d.second_user_id ELSE d.first_user_id END
+			""" + DIRECT_MEMBERSHIP + " FOR UPDATE OF d")
+	Integer lockDirectChatForSend(@Param("roomId") int roomId, @Param("userId") int userId);
 
 	@Select(value = """
 			INSERT INTO chatting_message (chatting_room_id, chatting_sender_id, content, client_message_id)

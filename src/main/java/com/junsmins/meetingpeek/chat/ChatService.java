@@ -14,11 +14,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChatService {
 
 	private final ChatMapper mapper;
+	private final ChatRoomMapper rooms;
 
 	@Transactional
 	public SendResult send(int roomId, int userId, ChatSendRequest request) {
 		if (mapper.lockRoomForSend(roomId, userId) == null) {
-			throw forbidden();
+			Integer friendId = mapper.lockDirectChatForSend(roomId, userId);
+			if (friendId == null) {
+				throw forbidden();
+			}
+			if (!rooms.areFriends(userId, friendId)) {
+				throw new ApiException(HttpStatus.FORBIDDEN, "DIRECT_CHAT_NOT_FRIEND",
+						"친구 관계일 때만 새 메시지를 보낼 수 있어요.");
+			}
 		}
 		requireMember(roomId, userId);
 

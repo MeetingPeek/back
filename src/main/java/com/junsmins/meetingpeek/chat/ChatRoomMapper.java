@@ -56,7 +56,10 @@ public interface ChatRoomMapper {
 			""")
 	Integer findWorkspaceOwner(int roomId);
 
-	@Select("SELECT " + ROOM_COLUMNS + " FROM chatting_room r WHERE r.chatting_room_id = #{roomId}")
+	@Select("SELECT " + ROOM_COLUMNS + """
+			 FROM chatting_room r JOIN work_space ws USING (chatting_room_id)
+			WHERE r.chatting_room_id = #{roomId}
+			""")
 	ChatRoom findRoom(int roomId);
 
 	@Select(MEMBERS + "ORDER BY owner DESC, wm.joined_at, u.user_id")
