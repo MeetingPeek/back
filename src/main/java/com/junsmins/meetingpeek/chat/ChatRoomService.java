@@ -136,6 +136,13 @@ public class ChatRoomService {
 		return invite;
 	}
 
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public List<PendingDirectInvite> pendingInvites(int roomId, int userId) {
+		findRoom(roomId);
+		chat.requireMember(roomId, userId);
+		return rooms.pendingInvites(roomId);
+	}
+
 	@Transactional(readOnly = true)
 	public List<ReceivedInvite> receivedInvites(int userId) {
 		requireActiveUser(userId);
@@ -183,6 +190,13 @@ public class ChatRoomService {
 
 		if (decision == InviteDecision.REJECT) {
 			rooms.respondToInvite(invite.invitationId(), userId, status);
+			// 링크 초대도 응답 후에는 수신자가 기록되므로 잠금 시점의 값으로 구분한다.
+			if (invite.receiverUserId() != null) {
+				var notification = new ChatRoomNotifications.InviteRejected("INVITE_REJECTED", roomId,
+						invite.requesterUserId(), userId);
+				events.publishEvent(new ChatRoomNotifications.RoomRejection(notification,
+						rooms.listMembers(roomId).stream().map(ChatRoom.Member::userId).toList()));
+			}
 			return new InviteResponse(roomId, decision, null);
 		}
 		if (member != null) {
@@ -289,6 +303,8 @@ public class ChatRoomService {
 
 	public record IssuedInvite(int chatroomId, String inviteToken, OffsetDateTime expiresAt) {
 	}
+
+	public record PendingDirectInvite(int receiverUserId, int requesterUserId, OffsetDateTime expiresAt) {}
 
 	public record ReceivedInvite(int chatroomId, String name, int requesterUserId, String nickname,
 			String inviteToken, OffsetDateTime expiresAt) {}

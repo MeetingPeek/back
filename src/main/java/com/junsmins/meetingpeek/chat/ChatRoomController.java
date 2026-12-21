@@ -84,6 +84,13 @@ public class ChatRoomController {
 		return rooms.inviteUser(chatroomId, userId(authorization), request.userId());
 	}
 
+	@GetMapping("/{chatroomId}/invites/pending")
+	public List<ChatRoomService.PendingDirectInvite> pendingInvites(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId) {
+		return rooms.pendingInvites(chatroomId, userId(authorization));
+	}
+
 	@GetMapping("/invites/received")
 	public List<ChatRoomService.ReceivedInvite> receivedInvites(
 			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {

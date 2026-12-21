@@ -1,6 +1,7 @@
 package com.junsmins.meetingpeek.chat;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -22,6 +23,16 @@ public class ChatRoomNotifications {
 	@TransactionalEventListener
 	public void send(InviteReceived event) {
 		messaging.convertAndSendToUser(Integer.toString(event.receiverUserId()), QUEUE, event);
+	}
+
+	record InviteRejected(String type, int chatroomId, int requesterUserId, int receiverUserId) {}
+	record RoomRejection(InviteRejected notification, List<Integer> recipientIds) {}
+
+	@TransactionalEventListener
+	public void send(RoomRejection event) {
+		for (int userId : event.recipientIds()) {
+			messaging.convertAndSendToUser(Integer.toString(userId), QUEUE, event.notification());
+		}
 	}
 
 	@TransactionalEventListener
