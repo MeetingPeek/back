@@ -4,9 +4,13 @@ Java 21, Spring Boot, MyBatis, PostgreSQL 기반 백엔드입니다. 프로젝�
 
 구글 가입과 로그인, JWT 설정 및 프론트 콜백은 [인증 API 연동](docs/auth.md)을 참고하세요.
 
-친구 신청과 받은 요청 조회, 수락·거절, 친구 목록 예시는 [친구 API 연동](docs/friend.md)에 정리했습니다.
+친구 신청, 수락/거절, 삭제, 친구 목록과 STOMP 실시간 알림은 [친구 API 연동](docs/friend.md)에 정리했습니다.
 
-회의의 현재 상태 조회와 요소별 JSON 형식은 [캔버스 API 연동](docs/canvas.md)을 참고하세요.
+워크스페이스 링크 초대, 친구 직접 초대, 대기 초대 조회와 개인 알림은 [워크스페이스 초대 API 연동](docs/chatroom-invites.md)을 참고하세요.
+
+회의 캔버스 상태 조회, 실시간 편집, 커서/펜 미리보기와 회의 접속자 알림은 [캔버스 API 연동](docs/canvas.md)을 참고하세요.
+
+회의 통합 이벤트 로그 조회와 회의별 실시간 채팅 STOMP 규격은 [회의 이벤트 로그](docs/meeting-events.md)를 참고하세요.
 
 ## 로컬 실행
 
@@ -86,7 +90,9 @@ STOMP `CONNECT`와 채팅 HTTP 요청에 로그인 응답의 `Authorization: Bea
 
 초대 발급 응답의 `inviteToken`을 프론트의 초대 페이지 링크에 넣습니다. 초대는 기본 24시간 동안 유효하며, 한 사람이 입장하거나 거절하면 사용이 끝납니다. 이미 방에 속한 사람이 새 초대를 수락하면 기존 멤버 정보를 반환합니다. 다른 사람을 더 초대할 때는 새 토큰을 발급합니다. 유효 기간은 `CHAT_INVITE_TTL`에 ISO 8601 기간을 지정해 바꿀 수 있습니다. 방장은 방장 권한을 위임한 뒤 나갈 수 있습니다. 나간 사용자가 이미 작성한 메시지는 유지됩니다.
 
-프론트는 `/user/queue/chatroom-events`에서 `{type, chatroomId, userId}` 알림을 받아 방 목록이나 멤버 목록을 새로 조회할 수 있습니다. 알림 유형은 `MEMBER_JOINED`, `MEMBER_LEFT`, `OWNER_CHANGED`, `ROOM_DELETED`입니다.
+프론트는 `/user/queue/chatroom-events`에서 `{type, chatroomId, userId}` 알림을 받아 방 목록이나 멤버 목록을 새로 조회할 수 있습니다. 알림 유형은 `MEMBER_JOINED`, `MEMBER_LEFT`, `OWNER_CHANGED`, `ROOM_DELETED`이며, 친구 직접 초대(`INVITE_RECEIVED`, `INVITE_REJECTED`)와 방별 대기 초대 조회는 [워크스페이스 초대 API 연동](docs/chatroom-invites.md)을 참고하세요.
+
+수락된 친구와의 1:1 채팅방은 `GET /api/direct-chat`으로 목록을 조회하고 `POST /api/direct-chat/{friendId}`로 열 수 있습니다.
 
 ## 워크스페이스 회의
 

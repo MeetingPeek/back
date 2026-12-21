@@ -66,7 +66,7 @@ log.changeElement(meetingId, userId, elementId, () -> softDelete(meetingId, elem
 2. 원본 저장과 이벤트 추가는 동일한 트랜잭션에서 실행한다. 콜백은 같은 연결에서 동기 실행하고 실패하면 예외를 던진다. 별도 트랜잭션, 소켓 전송, AI 호출을 콜백에 넣지 않는다.
 3. 채팅 쪽에서 clientMessageId 재시도를 판별한다. 같은 요청이면 기존 메시지 PK를 반환하고 같은 키로 다른 내용이 오면 거절한다. 로그는 **같은 메시지 PK**에 대해 기존 이벤트를 반환하며 새 알림을 만들지 않는다. 원문은 meeting_chat_message에 두고 조회 시 결합하므로 기존 메시지는 수정하지 않는다.
 4. 요소 저장 쪽에서 종류별 값과 요청 중복을 검증한다. 생성 시 기본값을 채우고 version을 0으로 둔다. 수정은 속성을 병합하고 version을 1 증가시킨다. 속성 초기화는 해당 키에 기본값을 기록한다. 삭제는 deleted_at을 설정한다. 이미 삭제된 요소의 변경은 409 ERR_ELEMENT_DELETED다.
-5. 새 기록마다 Spring에 `MeetingEventLog.Appended(meetingId, event)`를 발행한다. 소켓 담당 코드는 **한 곳에서만** `@TransactionalEventListener`의 기본 AFTER_COMMIT으로 받아 해당 회의 구독자에게 전달한다. 콜백이나 반환값에서 추가 방송하면 중복된다. 회의 구독 권한과 탈퇴 후 수신 차단을 함께 적용한다. 방송 실패 시 저장된 로그를 재조회한다.
+5. 새 기록마다 Spring에 `MeetingEventLog.Appended(meetingId, event)`를 발행한다. `@TransactionalEventListener`의 기본 AFTER_COMMIT으로 커밋 후 전달하며, 회의 채팅 구독은 `/topic/meetings/{meetingId}/events`, 회의 캔버스 실시간 구독은 `/topic/meeting/{meetingId}` 채널을 사용한다. 콜백이나 반환값에서 추가 방송하면 중복된다. 회의 구독 권한과 탈퇴 후 수신 차단을 함께 적용한다. 방송 실패 시 저장된 로그를 재조회한다.
 
 ## 복기와 근거 추적
 
