@@ -1,6 +1,7 @@
 package com.junsmins.meetingpeek.meeting;
 
 import java.util.List;
+import java.util.Objects;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.junsmins.meetingpeek.chat.ChatRoomMapper;
@@ -44,17 +45,13 @@ public class MeetingService {
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Meeting detail(int roomId, int meetingId, int userId) {
 		requireWorkspaceMember(roomId, userId);
-		Meeting meeting = meetings.find(roomId, meetingId);
-		if (meeting == null) {
-			throw meetingNotFound();
-		}
-		return meeting;
+		return requireMeeting(roomId, meetingId);
 	}
 
 	@Transactional
 	public Meeting rename(int roomId, int meetingId, int userId, String title) {
 		lockWorkspace(roomId);
-		requireWorkspaceOwner(roomId, userId);
+		requireCanManageMeeting(roomId, meetingId, userId);
 		if (meetings.updateTitle(roomId, meetingId, title.strip()) == 0) {
 			throw meetingNotFound();
 		}
@@ -64,7 +61,7 @@ public class MeetingService {
 	@Transactional
 	public void delete(int roomId, int meetingId, int userId) {
 		lockWorkspace(roomId);
-		requireWorkspaceOwner(roomId, userId);
+		requireCanManageMeeting(roomId, meetingId, userId);
 		if (meetings.deleteWithRecords(roomId, meetingId) == 0) {
 			throw meetingNotFound();
 		}
@@ -88,10 +85,20 @@ public class MeetingService {
 		return ownerId;
 	}
 
-	private void requireWorkspaceOwner(int roomId, int userId) {
-		if (requireWorkspaceMember(roomId, userId) != userId) {
-			throw new ApiException(HttpStatus.FORBIDDEN, "MEETING_NOT_OWNER", "워크스페이스 방장만 변경할 수 있습니다.");
+	private void requireCanManageMeeting(int roomId, int meetingId, int userId) {
+		int ownerId = requireWorkspaceMember(roomId, userId);
+		Meeting meeting = requireMeeting(roomId, meetingId);
+		if (ownerId != userId && !Objects.equals(meeting.creatorId(), userId)) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "MEETING_NOT_OWNER", "워크스페이스 방장 또는 회의 작성자만 변경할 수 있습니다.");
 		}
+	}
+
+	private Meeting requireMeeting(int roomId, int meetingId) {
+		Meeting meeting = meetings.find(roomId, meetingId);
+		if (meeting == null) {
+			throw meetingNotFound();
+		}
+		return meeting;
 	}
 
 	private ApiException workspaceNotFound() {
