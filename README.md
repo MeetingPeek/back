@@ -104,6 +104,8 @@ STOMP `CONNECT`와 채팅 HTTP 요청에 로그인 응답의 `Authorization: Bea
 
 ## 테스트와 종료
 
+회의 채팅과 캔버스의 순번 발급, 복기·재접속 조회, 저장 콜백과 커밋 후 알림은 [회의 이벤트 로그](docs/meeting-events.md)를 참고하세요.
+
 ```sh
 ./gradlew test
 docker compose down
