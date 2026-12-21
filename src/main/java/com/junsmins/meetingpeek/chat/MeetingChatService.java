@@ -3,19 +3,17 @@ package com.junsmins.meetingpeek.chat;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class MeetingChatService {
 
 	private final MeetingChatMapper mapper;
 	private final MeetingEventLog log;
-
-	MeetingChatService(MeetingChatMapper mapper, MeetingEventLog log) {
-		this.mapper = mapper;
-		this.log = log;
-	}
 
 	MeetingEvent send(int meetingId, int userId, ChatSendRequest request) {
 		// 회의 행을 잠근 뒤 메시지 중복을 확인한다. 원문과 이벤트는 같이 커밋된다.

@@ -3,19 +3,17 @@ package com.junsmins.meetingpeek.chat;
 import java.util.List;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@RequiredArgsConstructor
 public class ChatService {
 
 	private final ChatMapper mapper;
-
-	public ChatService(ChatMapper mapper) {
-		this.mapper = mapper;
-	}
 
 	@Transactional
 	public SendResult send(int roomId, int userId, ChatSendRequest request) {

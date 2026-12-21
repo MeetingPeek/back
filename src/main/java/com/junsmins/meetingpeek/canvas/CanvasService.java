@@ -5,6 +5,8 @@ import java.util.Locale;
 
 import com.junsmins.meetingpeek.chat.ChatService;
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -13,16 +15,11 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class CanvasService {
 	private final CanvasMapper mapper;
 	private final ChatService chat;
 	private final ObjectMapper json;
-
-	CanvasService(CanvasMapper mapper, ChatService chat, ObjectMapper json) {
-		this.mapper = mapper;
-		this.chat = chat;
-		this.json = json;
-	}
 
 	public enum Type { MEMO, TEXT, RECT, ELLIPSE, ARROW, STROKE }
 	public record Element(int elementId, Type type, ObjectNode data, int version) {}

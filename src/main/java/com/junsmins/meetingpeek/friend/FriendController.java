@@ -9,6 +9,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -19,14 +21,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestController
 @RequestMapping("/api/friend")
 @CrossOrigin(origins = "${AUTH_FRONTEND_ORIGIN:http://localhost:5173}", allowCredentials = "true")
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class FriendController {
 	private final FriendService friends;
 	private final AccessTokens tokens;
-
-	FriendController(FriendService friends, AccessTokens tokens) {
-		this.friends = friends;
-		this.tokens = tokens;
-	}
 
 	record Send(@NotBlank @Size(max = 64) String loginId) {}
 	record Decision(@NotNull Boolean accept) {}

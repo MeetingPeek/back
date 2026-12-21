@@ -7,23 +7,19 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.junsmins.meetingpeek.chat.ChatRoomMapper;
 import com.junsmins.meetingpeek.chat.ChatService;
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@RequiredArgsConstructor
 public class MeetingService {
 
 	private final MeetingMapper meetings;
 	private final ChatRoomMapper rooms;
 	private final ChatService chat;
-
-	public MeetingService(MeetingMapper meetings, ChatRoomMapper rooms, ChatService chat) {
-		this.meetings = meetings;
-		this.rooms = rooms;
-		this.chat = chat;
-	}
 
 	@Transactional
 	public CreatedMeeting create(int roomId, int userId, String title) {

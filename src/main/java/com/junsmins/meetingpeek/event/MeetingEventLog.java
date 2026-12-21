@@ -7,6 +7,8 @@ import java.util.function.IntSupplier;
 
 import com.junsmins.meetingpeek.chat.ChatService;
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class MeetingEventLog {
 	public record Page(List<MeetingEvent> items, long nextAfter, boolean hasMore) {}
 	// 소켓 전송은 @TransactionalEventListener(AFTER_COMMIT)에서만 처리한다.
@@ -27,13 +30,6 @@ public class MeetingEventLog {
 	private final ChatService chat;
 	private final ObjectMapper json;
 	private final ApplicationEventPublisher publisher;
-
-	MeetingEventLog(MeetingEventMapper mapper, ChatService chat, ObjectMapper json, ApplicationEventPublisher publisher) {
-		this.mapper = mapper;
-		this.chat = chat;
-		this.json = json;
-		this.publisher = publisher;
-	}
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Page history(int meetingId, int userId, long after, Long until, int limit) {

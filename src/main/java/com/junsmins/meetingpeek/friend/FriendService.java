@@ -3,21 +3,18 @@ package com.junsmins.meetingpeek.friend;
 import java.util.List;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class FriendService {
 	private final FriendMapper mapper;
-
 	private final ApplicationEventPublisher events;
-
-	FriendService(FriendMapper mapper, ApplicationEventPublisher events) {
-		this.mapper = mapper;
-		this.events = events;
-	}
 
 	public record Request(int requesterUserId, int receiverUserId, String status) {}
 	public record Result(String status) {}

@@ -5,18 +5,16 @@ import java.time.Instant;
 
 import com.junsmins.meetingpeek.auth.AccessTokens;
 import com.junsmins.meetingpeek.common.error.ApiException;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
 
 @Component
+@RequiredArgsConstructor
 public class ChatAuthentication {
 
 	private final AccessTokens tokens;
-
-	public ChatAuthentication(AccessTokens tokens) {
-		this.tokens = tokens;
-	}
 
 	public ChatUser authenticate(String authorization) {
 		try {

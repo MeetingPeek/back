@@ -3,6 +3,8 @@ package com.junsmins.meetingpeek.event;
 import com.junsmins.meetingpeek.auth.AccessTokens;
 import com.junsmins.meetingpeek.common.error.ApiErrorResponse;
 import jakarta.validation.constraints.Positive;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -11,14 +13,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestController
 @CrossOrigin(origins = "${AUTH_FRONTEND_ORIGIN:http://localhost:5173}", allowCredentials = "true")
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class MeetingEventController {
 	private final AccessTokens tokens;
 	private final MeetingEventLog log;
-
-	MeetingEventController(AccessTokens tokens, MeetingEventLog log) {
-		this.tokens = tokens;
-		this.log = log;
-	}
 
 	@GetMapping("/api/meetings/{meetingId}/events")
 	MeetingEventLog.Page events(@PathVariable @Positive int meetingId,

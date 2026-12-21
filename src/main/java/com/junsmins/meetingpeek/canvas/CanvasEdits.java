@@ -6,6 +6,8 @@ import java.util.Set;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -13,18 +15,13 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class CanvasEdits {
 	public record Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data) {}
 
 	private final CanvasMapper mapper;
 	private final MeetingEventLog log;
 	private final ObjectMapper json;
-
-	CanvasEdits(CanvasMapper mapper, MeetingEventLog log, ObjectMapper json) {
-		this.mapper = mapper;
-		this.log = log;
-		this.json = json;
-	}
 
 	public MeetingEvent apply(int meetingId, int userId, Edit edit) {
 		checkId(edit.clientOperationId());

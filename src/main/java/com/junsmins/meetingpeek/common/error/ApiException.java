@@ -1,7 +1,9 @@
 package com.junsmins.meetingpeek.common.error;
 
+import lombok.Getter;
 import org.springframework.http.HttpStatus;
 
+@Getter
 public class ApiException extends RuntimeException {
 
 	private final HttpStatus status;
@@ -11,13 +13,5 @@ public class ApiException extends RuntimeException {
 		super(message);
 		this.status = status;
 		this.code = code;
-	}
-
-	public HttpStatus getStatus() {
-		return status;
-	}
-
-	public String getCode() {
-		return code;
 	}
 }

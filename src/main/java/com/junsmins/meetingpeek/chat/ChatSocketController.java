@@ -6,6 +6,7 @@ import com.junsmins.meetingpeek.common.error.ApiErrorResponse;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
@@ -17,6 +18,7 @@ import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.stereotype.Controller;
 
 @Controller
+@RequiredArgsConstructor
 public class ChatSocketController {
 
 	static final String MEETING_CHAT_MAPPING = "/meetings/{meetingId}/chat";
@@ -26,14 +28,6 @@ public class ChatSocketController {
 	private final ChatService chatService;
 	private final MeetingChatService meetingChatService;
 	private final SimpMessagingTemplate messagingTemplate;
-
-	public ChatSocketController(ChatAuthentication authentication, ChatService chatService,
-			MeetingChatService meetingChatService, SimpMessagingTemplate messagingTemplate) {
-		this.authentication = authentication;
-		this.chatService = chatService;
-		this.meetingChatService = meetingChatService;
-		this.messagingTemplate = messagingTemplate;
-	}
 
 	@MessageMapping(MEETING_CHAT_MAPPING)
 	@SendToUser(destinations = MEETING_CHAT_ACK, broadcast = false)
