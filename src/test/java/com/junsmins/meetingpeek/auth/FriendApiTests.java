@@ -88,6 +88,10 @@ class FriendApiTests {
 		return mvc.perform(get(path).header("Authorization", user.header())).andExpect(status().isOk());
 	}
 
+	private ResultActions remove(User user, int targetId) throws Exception {
+		return mvc.perform(delete(FRIEND + "/" + targetId).header("Authorization", user.header()));
+	}
+
 	private ResultActions direct(int room, User sender, User target) throws Exception {
 		return mvc.perform(post("/api/chatroom/" + room + "/invite/user").header("Authorization", sender.header())
 				.contentType("application/json").content("{\"userId\":" + target.id() + "}"));
@@ -188,6 +192,24 @@ class FriendApiTests {
 		list(FRIEND, b).andExpect(jsonPath("$[0].userId").value(a.id()));
 		list(FRIEND, c).andExpect(content().json("[]"));
 		send(b, a.login()).andExpect(status().isConflict());
+	}
+
+	@Test
+	void eitherFriendCanRemoveTheRelationshipAndRequestAgain() throws Exception {
+		mvc.perform(delete(FRIEND + "/" + b.id())).andExpect(status().isUnauthorized());
+		remove(a, 0).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		send(a, b.login()).andExpect(status().isCreated());
+		remove(a, b.id()).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("FRIEND_NOT_FOUND"));
+		respond(b, a.id(), true).andExpect(status().isOk());
+		remove(c, b.id()).andExpect(status().isNotFound());
+		list(FRIEND, b).andExpect(jsonPath("$[0].userId").value(a.id()));
+		remove(b, a.id()).andExpect(status().isNoContent());
+		list(FRIEND, a).andExpect(content().json("[]"));
+		list(FRIEND, b).andExpect(content().json("[]"));
+		remove(b, a.id()).andExpect(status().isNotFound());
+		send(a, b.login()).andExpect(status().isCreated());
+		respond(b, a.id(), true).andExpect(status().isOk());
+		remove(a, b.id()).andExpect(status().isNoContent());
 	}
 
 	@Test

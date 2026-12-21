@@ -2,7 +2,7 @@
 
 [이슈 #8](https://github.com/MeetingPeek/back/issues/8) · [노션 명세](https://app.notion.com/p/43922813cc45807d95d6fedab7218deb)
 
-네 요청 모두 `Authorization: Bearer <accessToken>`을 보냅니다. POST 본문은 JSON입니다. 현재 사용자 ID는 서버가 JWT에서 확인합니다.
+모든 요청에 `Authorization: Bearer <accessToken>`을 보냅니다. POST 본문은 JSON입니다. 현재 사용자 ID는 서버가 JWT에서 확인합니다.
 
 ## 신청부터 수락까지
 
@@ -16,14 +16,19 @@
 
 두 목록 모두 결과가 없으면 `[]`입니다. 거절 후 재신청을 허용합니다. 거절한 요청은 목록에서 사라지고 기존과 같은 방향으로 재신청하면 해당 행을 다시 PENDING으로 바꿉니다.
 
+## 친구 삭제
+
+`DELETE /api/friend/{friendUserId}`의 경로에는 친구 목록에서 받은 상대방의 `userId`를 넣습니다. 요청 본문은 없고 성공하면 `204 No Content`를 반환합니다. 친구 관계의 양쪽 목록에서 서로가 사라지며, 이후 다시 친구 신청을 보낼 수 있습니다.
+
 ## 오류 처리
 
 | HTTP | code | 상황 |
 |---|---|---|
-| 400 | INVALID_REQUEST | 본인 신청, 빈 아이디, accept 누락, 잘못된 신청자 번호 |
+| 400 | INVALID_REQUEST | 본인 신청, 빈 아이디, accept 누락, 잘못된 사용자 번호 |
 | 401 | UNAUTHORIZED | 유효한 로그인 필요 |
 | 404 | USER_NOT_FOUND | 입력한 아이디에 해당하는 활성 회원 없음 |
 | 404 | FRIEND_REQUEST_NOT_FOUND | 현재 사용자가 받은 요청 없음 |
+| 404 | FRIEND_NOT_FOUND | 현재 사용자와 대상 사이에 수락된 친구 관계 없음 |
 | 409 | FRIEND_REQUEST_CONFLICT | 이미 친구이거나 어느 한쪽이 신청한 상태 |
 | 409 | FRIEND_REQUEST_ALREADY_PROCESSED | 이미 수락 또는 거절한 요청 |
 
@@ -38,5 +43,6 @@
 | 신청 | 신청을 받은 23번 | `{"type":"FRIEND_REQUEST_RECEIVED","requesterUserId":12,"receiverUserId":23,"loginId":"minji","nickname":"민지"}` |
 | 수락 | 신청한 12번 | `{"type":"FRIEND_REQUEST_ACCEPTED","requesterUserId":12,"receiverUserId":23}` |
 | 거절 | 신청한 12번 | `{"type":"FRIEND_REQUEST_REJECTED","requesterUserId":12,"receiverUserId":23}` |
+| 삭제 | 삭제한 사람의 친구 23번 | `{"type":"FRIEND_REMOVED","userId":12,"friendUserId":23}` |
 
 `loginId`와 `nickname`은 신청자의 정보입니다. 재연결하면 `GET /api/friend/request`와 `GET /api/friend`로 최신 상태를 조회합니다. 친구 목록의 `userId`로 [워크스페이스 직접 초대](chatroom-invites.md)를 보낼 수 있습니다.

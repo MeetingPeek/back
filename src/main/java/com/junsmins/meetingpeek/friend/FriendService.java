@@ -58,4 +58,12 @@ public class FriendService {
 	public List<FriendMapper.Member> friends(int userId) {
 		return mapper.friends(userId);
 	}
+
+	@Transactional
+	public void remove(int userId, int friendUserId) {
+		if (mapper.remove(userId, friendUserId) == 0) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "FRIEND_NOT_FOUND", "친구 관계를 찾을 수 없습니다.");
+		}
+		events.publishEvent(new FriendNotifications.Removed("FRIEND_REMOVED", userId, friendUserId));
+	}
 }

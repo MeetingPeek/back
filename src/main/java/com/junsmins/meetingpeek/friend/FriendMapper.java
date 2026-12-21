@@ -3,6 +3,7 @@ package com.junsmins.meetingpeek.friend;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -65,4 +66,11 @@ public interface FriendMapper {
 			ORDER BY u.nickname, u.user_id
 			""")
 	List<Member> friends(@Param("userId") int userId);
+
+	@Delete("""
+			DELETE FROM friend WHERE status='ACCEPTED'
+			AND ((requester_user_id=#{userId} AND receiver_user_id=#{friendUserId})
+			  OR (requester_user_id=#{friendUserId} AND receiver_user_id=#{userId}))
+			""")
+	int remove(@Param("userId") int userId, @Param("friendUserId") int friendUserId);
 }
