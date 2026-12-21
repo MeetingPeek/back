@@ -74,13 +74,6 @@ public interface ChatRoomMapper {
 	@Delete("DELETE FROM work_space_member WHERE chatting_room_id = #{roomId} AND user_id = #{userId}")
 	void deleteMember(@Param("roomId") int roomId, @Param("userId") int userId);
 
-	@Insert("""
-			INSERT INTO chatting_room_invitation (chatting_room_id, requester_user_id, token_hash, expires_at)
-			VALUES (#{roomId}, #{userId}, #{tokenHash}, #{expiresAt})
-			""")
-	void insertInvite(@Param("roomId") int roomId, @Param("userId") int userId,
-			@Param("tokenHash") String tokenHash, @Param("expiresAt") OffsetDateTime expiresAt);
-
 	@Select("""
 			SELECT invitation_id, chatting_room_id, receiver_user_id, status, expires_at
 			FROM chatting_room_invitation WHERE token_hash = #{tokenHash}
@@ -98,6 +91,57 @@ public interface ChatRoomMapper {
 			WHERE invitation_id = #{inviteId}
 			""")
 	void respondToInvite(@Param("inviteId") int inviteId, @Param("userId") int userId, @Param("status") String status);
+
+	@Select("""
+			SELECT EXISTS (SELECT 1 FROM friend f JOIN users u ON u.user_id = #{receiver}
+			WHERE u.status = 'ACTIVE' AND f.status = 'ACCEPTED'
+			AND ((f.requester_user_id = #{sender} AND f.receiver_user_id = #{receiver})
+			  OR (f.requester_user_id = #{receiver} AND f.receiver_user_id = #{sender})))
+			""")
+	boolean areFriends(@Param("sender") int sender, @Param("receiver") int receiver);
+
+	@Select("""
+			SELECT EXISTS (SELECT 1 FROM chatting_room_invitation
+			WHERE chatting_room_id = #{roomId} AND receiver_user_id = #{receiver}
+			AND status = 'PENDING' AND expires_at > now())
+			""")
+	boolean hasPendingInvite(@Param("roomId") int roomId, @Param("receiver") int receiver);
+
+	@Select(value = """
+			INSERT INTO chatting_room_invitation
+				(chatting_room_id, requester_user_id, receiver_user_id, token_hash, expires_at)
+			VALUES (#{roomId}, #{sender}, #{receiver}, #{tokenHash}, #{expiresAt})
+			RETURNING invitation_id
+			""", affectData = true)
+	int insertInvite(@Param("roomId") int roomId, @Param("sender") int sender,
+			@Param("receiver") Integer receiver, @Param("tokenHash") String tokenHash,
+			@Param("expiresAt") OffsetDateTime expiresAt);
+
+	@Select("""
+			SELECT i.invitation_id, i.chatting_room_id, r.chatting_room_name, i.requester_user_id,
+			       u.nickname, i.expires_at
+			FROM chatting_room_invitation i JOIN chatting_room r USING (chatting_room_id)
+			JOIN users u ON u.user_id = i.requester_user_id
+			WHERE i.receiver_user_id = #{userId} AND i.status = 'PENDING' AND i.expires_at > now()
+			ORDER BY i.created_at DESC, i.invitation_id DESC
+			""")
+	List<PendingInvite> receivedInvites(int userId);
+
+	@Select("""
+			SELECT token_hash FROM chatting_room_invitation
+			WHERE invitation_id = #{id} AND receiver_user_id = #{userId}
+			""")
+	String directInviteHash(@Param("id") int id, @Param("userId") int userId);
+
+	@Update("""
+			UPDATE chatting_room_invitation SET status = 'ACCEPTED', responded_at = now()
+			WHERE chatting_room_id = #{roomId} AND receiver_user_id = #{userId}
+			AND status = 'PENDING' AND expires_at > now()
+			""")
+	void acceptPendingInvites(@Param("roomId") int roomId, @Param("userId") int userId);
+
+	record PendingInvite(int id, int chatroomId, String name, int requesterUserId, String nickname,
+			OffsetDateTime expiresAt) {}
 
 	@Delete("DELETE FROM chatting_message WHERE chatting_room_id = #{roomId}")
 	void deleteMessages(int roomId);

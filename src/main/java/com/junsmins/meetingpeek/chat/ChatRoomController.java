@@ -79,6 +79,20 @@ public class ChatRoomController {
 		return rooms.invite(chatroomId, userId(authorization));
 	}
 
+	@PostMapping("/{chatroomId}/invite/user")
+	@ResponseStatus(HttpStatus.CREATED)
+	public ChatRoomService.IssuedInvite inviteUser(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId, @Valid @RequestBody InviteUser request) {
+		return rooms.inviteUser(chatroomId, userId(authorization), request.userId());
+	}
+
+	@GetMapping("/invites/received")
+	public List<ChatRoomService.ReceivedInvite> receivedInvites(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+		return rooms.receivedInvites(userId(authorization));
+	}
+
 	@GetMapping("/invite/{inviteToken}")
 	public ChatRoomService.InvitePreview previewInvite(
 			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
@@ -101,6 +115,9 @@ public class ChatRoomController {
 	}
 
 	public record TransferOwner(@Positive int userId) {
+	}
+
+	public record InviteUser(@Positive int userId) {
 	}
 
 	public record RespondToInvite(@NotNull ChatRoomService.InviteDecision decision) {
