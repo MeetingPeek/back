@@ -4,6 +4,7 @@ import java.security.Principal;
 
 import com.junsmins.meetingpeek.common.error.ApiErrorResponse;
 import com.junsmins.meetingpeek.common.error.ApiException;
+import com.junsmins.meetingpeek.event.MeetingEvent;
 import jakarta.validation.Valid;
 import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -18,16 +19,32 @@ import org.springframework.stereotype.Controller;
 @Controller
 public class ChatSocketController {
 
+	static final String MEETING_CHAT_MAPPING = "/meetings/{meetingId}/chat";
+	static final String MEETING_CHAT_ACK = "/queue/meeting-chat-ack";
+
 	private final ChatAuthentication authentication;
 	private final ChatService chatService;
+	private final MeetingChatService meetingChatService;
 	private final SimpMessagingTemplate messagingTemplate;
 
 	public ChatSocketController(ChatAuthentication authentication, ChatService chatService,
-			SimpMessagingTemplate messagingTemplate) {
+			MeetingChatService meetingChatService, SimpMessagingTemplate messagingTemplate) {
 		this.authentication = authentication;
 		this.chatService = chatService;
+		this.meetingChatService = meetingChatService;
 		this.messagingTemplate = messagingTemplate;
 	}
+
+	@MessageMapping(MEETING_CHAT_MAPPING)
+	@SendToUser(destinations = MEETING_CHAT_ACK, broadcast = false)
+	public MeetingChatAck sendMeetingChat(@DestinationVariable int meetingId,
+			@Payload @Valid ChatSendRequest request, Principal principal) {
+		int userId = authentication.requireUser(principal).userId();
+		MeetingEvent event = meetingChatService.send(meetingId, userId, request);
+		return new MeetingChatAck(meetingId, request.clientMessageId(), event);
+	}
+
+	public record MeetingChatAck(int meetingId, String clientMessageId, MeetingEvent event) {}
 
 	@MessageMapping("/chatroom/{chatroomId}/chat")
 	@SendToUser(destinations = "/queue/chat-ack", broadcast = false)

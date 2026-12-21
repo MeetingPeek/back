@@ -13,8 +13,9 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.junsmins.meetingpeek.chat.ChatRoomService;
-import com.junsmins.meetingpeek.meeting.MeetingService;
+import com.junsmins.meetingpeek.chat.ChatSendRequest;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import com.junsmins.meetingpeek.meeting.MeetingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,11 +34,11 @@ class ChatLoginTests {
 	@Autowired AuthService auth;
 	@Autowired AccessTokens tokens;
 	@Autowired ChatRoomService rooms;
+	@Autowired MeetingService meetings;
+	@Autowired MeetingEventLog meetingEvents;
 	@Autowired ObjectMapper json;
 	@Autowired JdbcTemplate db;
 	@Autowired SimpMessagingTemplate broker;
-	@Autowired MeetingService meetings;
-	@Autowired MeetingEventLog events;
 
 	@Test
 	void meetingBroadcastsOnceAndStopsDeliveryWhenMemberLeaves() throws Exception {
@@ -77,7 +78,7 @@ class ChatLoginTests {
 						{"type":"CURSOR","points":[[0,5]]}
 						""");
 				assertThat(b.next()).contains("CURSOR");
-				events.chat(meeting, owner, () -> db.queryForObject("""
+				meetingEvents.chat(meeting, owner, () -> db.queryForObject("""
 						INSERT INTO meeting_chat_message(meeting_id, meeting_chat_sender_id, content)
 						VALUES (?, ?, 'test') RETURNING meeting_chat_id
 						""", Integer.class, meeting, owner));
@@ -154,6 +155,110 @@ class ChatLoginTests {
 		}
 	}
 
+	@Test
+	void meetingChatUsesOneEventPerClientIdAndStopsDeliveryWhenAMemberLeaves() throws Exception {
+		int owner = createActiveUser();
+		int member = createActiveUser();
+		int room = rooms.create(owner, "회의 채팅 테스트").chatroomId();
+		try (var client = HttpClient.newHttpClient()) {
+			int meeting = meetings.create(room, owner, "회의").meeting().meetingId();
+			int otherMeeting = meetings.create(room, owner, "다른 회의").meeting().meetingId();
+			String topic = "/topic/meetings/" + meeting + "/events";
+			String destination = "/app/meetings/" + meeting + "/chat";
+			String otherTopic = "/topic/meetings/" + otherMeeting + "/events";
+			String workspaceTopic = "/topic/chatroom/" + room;
+			String ownerToken = "Bearer " + tokens.issue(owner).accessToken();
+			String memberToken = "Bearer " + tokens.issue(member).accessToken();
+
+			try (var stranger = new Socket(client, memberToken)) {
+				assertThat(stranger.next()).startsWith("CONNECTED");
+				stranger.subscribe("room", topic);
+				assertThat(stranger.next()).startsWith("ERROR").contains("FORBIDDEN");
+			}
+
+			rooms.respondToInvite(rooms.invite(room, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
+			try (var sender = new Socket(client, ownerToken); var receiver = new Socket(client, memberToken);
+					var other = new Socket(client, ownerToken); var workspace = new Socket(client, ownerToken)) {
+				assertThat(sender.next()).startsWith("CONNECTED");
+				assertThat(receiver.next()).startsWith("CONNECTED");
+				assertThat(other.next()).startsWith("CONNECTED");
+				assertThat(workspace.next()).startsWith("CONNECTED");
+				sender.subscribe("ack", "/user/queue/meeting-chat-ack");
+				sender.subscribe("errors", "/user/queue/errors");
+				sender.subscribe(topic);
+				receiver.subscribe(topic);
+				other.subscribe(otherTopic);
+				workspace.subscribe(workspaceTopic);
+
+				workspace.send("/app/chatroom/" + room + "/chat", "workspace message");
+				other.send("/app/meetings/" + otherMeeting + "/chat", "other meeting message");
+				assertThat(workspace.next()).contains(workspaceTopic, "workspace message");
+				assertThat(other.next()).contains(otherTopic, "other meeting message");
+
+				sender.send(destination, "first", "request-1");
+				assertThat(sender.next()).contains(topic, "\"seq\":1", "\"type\":\"CHAT\"");
+				assertThat(sender.next()).contains("meeting-chat-ack", "\"clientMessageId\":\"request-1\"", "\"seq\":1");
+				assertThat(receiver.next()).contains(topic, "\"seq\":1", "\"content\":\"first\"");
+
+				sender.send(destination, "first", "request-1");
+				assertThat(sender.next()).contains("meeting-chat-ack", "\"seq\":1");
+				sender.send(destination, "changed", "request-1");
+				assertThat(sender.next()).contains("CHAT_CLIENT_MESSAGE_ID_CONFLICT");
+				receiver.expectSilence();
+				other.expectSilence();
+				workspace.expectSilence();
+
+				meetingEvents.createElement(meeting, owner, () -> db.queryForObject("""
+						INSERT INTO canvas_element (meeting_id, type, data)
+						VALUES (?, 'memo', '{"x":10}') RETURNING element_id
+						""", Integer.class, meeting));
+				assertThat(sender.next()).contains(topic, "\"seq\":2", "\"type\":\"ELEMENT_CREATE\"");
+				assertThat(receiver.next()).contains(topic, "\"seq\":2", "\"type\":\"ELEMENT_CREATE\"");
+
+				rooms.leave(room, member);
+				receiver.subscribe("errors", "/user/queue/errors");
+				sender.send(destination, "second", "request-2");
+				assertThat(sender.next()).contains(topic, "\"seq\":3", "\"type\":\"CHAT\"");
+				assertThat(sender.next()).contains("meeting-chat-ack", "\"seq\":3");
+				receiver.expectSilence();
+				receiver.send(destination, "blocked", "request-3");
+				assertThat(receiver.next()).contains("FORBIDDEN");
+
+				var history = request("/meetings/" + meeting + "/events").header("Authorization", ownerToken).build();
+				var response = client.send(history, HttpResponse.BodyHandlers.ofString());
+				assertThat(response.statusCode()).isEqualTo(200);
+				var events = json.readTree(response.body()).get("items");
+				assertThat(events.size()).isEqualTo(3);
+				assertThat(events.get(0).at("/payload/content").asString()).isEqualTo("first");
+				assertThat(events.get(1).get("type").asString()).isEqualTo("ELEMENT_CREATE");
+				assertThat(events.get(2).at("/payload/content").asString()).isEqualTo("second");
+				var workspaceHistory = request("/chatroom/" + room + "/chat").header("Authorization", ownerToken).build();
+				var workspaceResponse = client.send(workspaceHistory, HttpResponse.BodyHandlers.ofString());
+				assertThat(workspaceResponse.statusCode()).isEqualTo(200);
+				var workspaceMessages = json.readTree(workspaceResponse.body()).get("messages");
+				assertThat(workspaceMessages.size()).isEqualTo(1);
+				assertThat(workspaceMessages.get(0).at("/payload/content").asString()).isEqualTo("workspace message");
+				var otherHistory = request("/meetings/" + otherMeeting + "/events").header("Authorization", ownerToken).build();
+				var otherResponse = client.send(otherHistory, HttpResponse.BodyHandlers.ofString());
+				assertThat(otherResponse.statusCode()).isEqualTo(200);
+				var otherEvents = json.readTree(otherResponse.body()).get("items");
+				assertThat(otherEvents.size()).isEqualTo(1);
+				assertThat(otherEvents.get(0).at("/payload/content").asString()).isEqualTo("other meeting message");
+				assertThat(db.queryForObject("SELECT count(*) FROM meeting_chat_message WHERE meeting_id=?",
+						Integer.class, meeting)).isEqualTo(2);
+			}
+		} finally {
+			rooms.delete(room, owner);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, member);
+		}
+	}
+
+	private int createActiveUser() {
+		return db.queryForObject("""
+				INSERT INTO users (nickname, google_sub, status) VALUES ('테스터', ?, 'ACTIVE') RETURNING user_id
+				""", Integer.class, UUID.randomUUID().toString());
+	}
+
 	private HttpRequest.Builder request(String path) {
 		return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + path)).timeout(Duration.ofSeconds(8));
 	}
@@ -178,7 +283,7 @@ class ChatLoginTests {
 		}
 
 		void subscribe(String topic) throws InterruptedException {
-			listen("room", topic);
+			subscribe("room", topic);
 			// The simple broker does not send a subscription receipt. Wait for a probe before sending chat.
 			for (int i = 0; i < 50; i++) {
 				broker.convertAndSend(topic, "probe");
@@ -187,9 +292,26 @@ class ChatLoginTests {
 			throw new AssertionError("Subscription not active");
 		}
 
+		void subscribe(String id, String topic) {
+			ws.sendText("SUBSCRIBE\nid:" + id + "\ndestination:" + topic + "\n\n\0", true).join();
+		}
+
 		void send(String destination, String content) {
+			send(destination, content, UUID.randomUUID().toString());
+		}
+
+		void send(String destination, String content, String clientMessageId) {
 			ws.sendText("SEND\ndestination:" + destination + "\ncontent-type:application/json\n\n"
-					+ "{\"content\":\"" + content + "\",\"clientMessageId\":\"" + UUID.randomUUID() + "\"}\0", true).join();
+					+ json.writeValueAsString(new ChatSendRequest(content, clientMessageId))
+					+ "\0", true).join();
+		}
+
+		void expectSilence() throws InterruptedException {
+			String frame;
+			do {
+				frame = frames.poll(300, TimeUnit.MILLISECONDS);
+			} while (frame != null && frame.contains("probe"));
+			assertThat(frame).isNull();
 		}
 
 		String next() throws InterruptedException {

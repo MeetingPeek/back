@@ -32,20 +32,24 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
 	private static final Pattern ROOM_TOPIC = Pattern.compile("/topic/chatroom/([1-9][0-9]{0,9})");
 	private static final Pattern ROOM_SEND = Pattern.compile("/app/chatroom/([1-9][0-9]{0,9})/chat");
-	private static final Pattern MEETING_TOPIC = Pattern.compile("/topic/meeting/([1-9][0-9]{0,9})(?:/preview)?");
-	private static final Pattern MEETING_SEND = Pattern.compile("/app/meeting/([1-9][0-9]{0,9})/(?:element|preview)");
-	private final MeetingEventLog meetings;
+	private static final Pattern MEETING_CHAT_TOPIC = Pattern.compile(
+			MeetingEventNotifications.TOPIC_PREFIX + "([1-9][0-9]{0,9})" + MeetingEventNotifications.TOPIC_SUFFIX);
+	private static final Pattern MEETING_CHAT_SEND = Pattern.compile("/app" +
+			ChatSocketController.MEETING_CHAT_MAPPING.replace("{meetingId}", "([1-9][0-9]{0,9})"));
+	private static final Pattern MEETING_CANVAS_TOPIC = Pattern.compile("/topic/meeting/([1-9][0-9]{0,9})(?:/preview)?");
+	private static final Pattern MEETING_CANVAS_SEND = Pattern.compile("/app/meeting/([1-9][0-9]{0,9})/(?:element|preview)");
 
 	private final ChatAuthentication authentication;
 	private final ChatService chatService;
+	private final MeetingEventLog meetingEvents;
 	private final String allowedOrigin;
 	private final Map<String, ChatAuthentication.ChatUser> connectedUsers = new ConcurrentHashMap<>();
 
-	public ChatWebSocketConfig(ChatAuthentication authentication, ChatService chatService, MeetingEventLog meetings,
+	public ChatWebSocketConfig(ChatAuthentication authentication, ChatService chatService, MeetingEventLog meetingEvents,
 			@Value("${meetingpeek.chat.allowed-origin}") String allowedOrigin) {
 		this.authentication = authentication;
-		this.meetings = meetings;
 		this.chatService = chatService;
+		this.meetingEvents = meetingEvents;
 		this.allowedOrigin = allowedOrigin;
 	}
 
@@ -84,11 +88,9 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 							authentication.requireUser(headers.getUser());
 							// 클라이언트의 SEND가 브로커로 직행하지 않고 컨트롤러를 거치게 한다.
 							String destination = headers.getDestination();
-							if (destination != null && MEETING_SEND.matcher(destination).matches()) {
-								roomId(MEETING_SEND, destination);
-							} else {
-								roomId(ROOM_SEND, destination);
-							}
+							Pattern mapping = matches(MEETING_CHAT_SEND, destination) ? MEETING_CHAT_SEND
+									: matches(MEETING_CANVAS_SEND, destination) ? MEETING_CANVAS_SEND : ROOM_SEND;
+							destinationId(mapping, destination);
 						}
 						default -> {
 						}
@@ -116,11 +118,17 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 					return null;
 				}
 				String destination = SimpMessageHeaderAccessor.getDestination(message.getHeaders());
-				boolean roomMessage = destination != null && ROOM_TOPIC.matcher(destination).matches();
-				if (destination != null && MEETING_TOPIC.matcher(destination).matches()
-						&& !meetings.isMember(roomId(MEETING_TOPIC, destination), user.userId())) return null;
 				// 채팅을 구독한 뒤 방을 나간 세션에는 새 채팅 메시지를 보내지 않는다.
-				if (roomMessage && !chatService.isMember(roomId(ROOM_TOPIC, destination), user.userId())) {
+				if (matches(ROOM_TOPIC, destination)
+						&& !chatService.isMember(destinationId(ROOM_TOPIC, destination), user.userId())) {
+					return null;
+				}
+				if (matches(MEETING_CHAT_TOPIC, destination)
+						&& !meetingEvents.isMember(destinationId(MEETING_CHAT_TOPIC, destination), user.userId())) {
+					return null;
+				}
+				if (matches(MEETING_CANVAS_TOPIC, destination)
+						&& !meetingEvents.isMember(destinationId(MEETING_CANVAS_TOPIC, destination), user.userId())) {
 					return null;
 				}
 				return message;
@@ -147,19 +155,27 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 		int userId = authentication.requireUser(headers.getUser()).userId();
 		String destination = headers.getDestination();
 		if ("/user/queue/errors".equals(destination) || "/user/queue/chat-ack".equals(destination)
-				|| "/user/queue/canvas-ack".equals(destination) || ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
+				|| "/user/queue/canvas-ack".equals(destination)
+				|| ("/user" + ChatSocketController.MEETING_CHAT_ACK).equals(destination)
+				|| ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
 			return;
 		}
-		if (destination != null && MEETING_TOPIC.matcher(destination).matches()) {
-			if (!meetings.isMember(roomId(MEETING_TOPIC, destination), userId)) {
-				throw new MessageDeliveryException("FORBIDDEN");
-			}
+		if (matches(MEETING_CHAT_TOPIC, destination)) {
+			meetingEvents.requireMember(destinationId(MEETING_CHAT_TOPIC, destination), userId);
 			return;
 		}
-		chatService.requireMember(roomId(ROOM_TOPIC, destination), userId);
+		if (matches(MEETING_CANVAS_TOPIC, destination)) {
+			meetingEvents.requireMember(destinationId(MEETING_CANVAS_TOPIC, destination), userId);
+			return;
+		}
+		chatService.requireMember(destinationId(ROOM_TOPIC, destination), userId);
 	}
 
-	private int roomId(Pattern pattern, String destination) {
+	private boolean matches(Pattern pattern, String destination) {
+		return destination != null && pattern.matcher(destination).matches();
+	}
+
+	private int destinationId(Pattern pattern, String destination) {
 		Matcher matcher = pattern.matcher(destination == null ? "" : destination);
 		if (matcher.matches()) {
 			try {
