@@ -27,6 +27,7 @@ class FriendController {
 	private final AccessTokens tokens;
 
 	record Send(@NotBlank @Size(max = 64) String loginId) {}
+	record SendById(@Positive int userId) {}
 	record Decision(@NotNull Boolean accept) {}
 
 	@PostMapping("/request")
@@ -34,6 +35,18 @@ class FriendController {
 	FriendService.Request request(@RequestHeader(name = "Authorization", required = false) String header,
 			@Valid @RequestBody Send body) {
 		return friends.request(tokens.userId(header), body.loginId().strip());
+	}
+
+	@PostMapping("/request/user")
+	@ResponseStatus(HttpStatus.CREATED)
+	FriendService.Request requestById(@RequestHeader(name = "Authorization", required = false) String header,
+			@Valid @RequestBody SendById body) {
+		return friends.requestById(tokens.userId(header), body.userId());
+	}
+
+	@GetMapping("/request/sent")
+	List<FriendMapper.Sent> sent(@RequestHeader(name = "Authorization", required = false) String header) {
+		return friends.sent(tokens.userId(header));
 	}
 
 	@GetMapping("/request")

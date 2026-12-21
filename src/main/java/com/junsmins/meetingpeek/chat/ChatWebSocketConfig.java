@@ -8,8 +8,10 @@ import java.util.regex.Pattern;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
 import com.junsmins.meetingpeek.friend.FriendNotifications;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -21,6 +23,7 @@ import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -31,7 +34,7 @@ import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 @EnableWebSocketMessageBroker
 public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
-	private static final Pattern ROOM_TOPIC = Pattern.compile("/topic/chatroom/([1-9][0-9]{0,9})");
+	private static final Pattern ROOM_TOPIC = Pattern.compile("/topic/chatroom/([1-9][0-9]{0,9})(?:/presence)?");
 	private static final Pattern ROOM_SEND = Pattern.compile("/app/chatroom/([1-9][0-9]{0,9})/chat");
 	private static final Pattern MEETING_CHAT_TOPIC = Pattern.compile(
 			MeetingEventNotifications.TOPIC_PREFIX + "([1-9][0-9]{0,9})" + MeetingEventNotifications.TOPIC_SUFFIX);
@@ -44,10 +47,13 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 	private final ChatService chatService;
 	private final MeetingEventLog meetingEvents;
 	private final String allowedOrigin;
+	private final TaskScheduler heartbeatScheduler;
 	private final Map<String, ChatAuthentication.ChatUser> connectedUsers = new ConcurrentHashMap<>();
 
 	public ChatWebSocketConfig(ChatAuthentication authentication, ChatService chatService, MeetingEventLog meetingEvents,
+			@Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler heartbeatScheduler,
 			@Value("${meetingpeek.chat.allowed-origin}") String allowedOrigin) {
+		this.heartbeatScheduler = heartbeatScheduler;
 		this.authentication = authentication;
 		this.chatService = chatService;
 		this.meetingEvents = meetingEvents;
@@ -68,7 +74,8 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 	@Override
 	public void configureMessageBroker(MessageBrokerRegistry registry) {
 		registry.setApplicationDestinationPrefixes("/app");
-		registry.enableSimpleBroker("/topic", "/queue");
+		registry.enableSimpleBroker("/topic", "/queue")
+				.setTaskScheduler(heartbeatScheduler).setHeartbeatValue(new long[] {10000, 10000});
 		registry.setPreservePublishOrder(true);
 	}
 

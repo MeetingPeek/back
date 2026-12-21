@@ -88,6 +88,14 @@ CREATE TABLE IF NOT EXISTS chatting_message (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 1:1 채팅 참여자별로 읽은 마지막 메시지 위치를 보관한다.
+CREATE TABLE IF NOT EXISTS direct_chat_read (
+    chatting_room_id INT NOT NULL REFERENCES direct_chat (chatting_room_id) ON DELETE CASCADE,
+    user_id          INT NOT NULL REFERENCES users (user_id),
+    last_message_id  INT NOT NULL,
+    PRIMARY KEY (chatting_room_id, user_id)
+);
+
 -- 회의
 CREATE TABLE IF NOT EXISTS meeting (
     meeting_id       INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

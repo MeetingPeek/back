@@ -21,10 +21,20 @@ public class FriendService {
 
 	@Transactional
 	public Request request(int sender, String loginId) {
-		var participants = mapper.lockParticipants(sender, loginId);
+		return request(sender, loginId, null);
+	}
+
+	@Transactional
+	public Request requestById(int sender, int receiver) {
+		return request(sender, null, receiver);
+	}
+
+	private Request request(int sender, String loginId, Integer targetId) {
+		var participants = mapper.lockParticipants(sender, loginId, targetId);
 		var requester = participants.stream().filter(user -> user.userId() == sender).findFirst()
 				.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "로그인이 필요합니다."));
-		int receiver = participants.stream().filter(user -> loginId.equals(user.loginId()))
+		int receiver = participants.stream()
+				.filter(user -> targetId != null ? user.userId() == targetId : loginId.equals(user.loginId()))
 				.findFirst().orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"USER_NOT_FOUND", "사용자를 찾을 수 없습니다.")).userId();
 		if (sender == receiver) {
@@ -49,6 +59,10 @@ public class FriendService {
 			throw new ApiException(HttpStatus.NOT_FOUND, "FRIEND_REQUEST_NOT_FOUND", "받은 요청을 찾을 수 없습니다.");
 		}
 		throw new ApiException(HttpStatus.CONFLICT, "FRIEND_REQUEST_ALREADY_PROCESSED", "이미 처리한 친구 신청입니다.");
+	}
+
+	public List<FriendMapper.Sent> sent(int userId) {
+		return mapper.sent(userId);
 	}
 
 	public List<FriendMapper.Incoming> incoming(int userId) {

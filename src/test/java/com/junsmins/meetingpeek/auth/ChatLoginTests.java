@@ -13,6 +13,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.junsmins.meetingpeek.chat.ChatRoomService;
+import com.junsmins.meetingpeek.chat.DirectChatService;
+import com.junsmins.meetingpeek.chat.ChatService;
 import com.junsmins.meetingpeek.chat.ChatSendRequest;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
 import com.junsmins.meetingpeek.friend.FriendService;
@@ -35,12 +37,98 @@ class ChatLoginTests {
 	@Autowired AuthService auth;
 	@Autowired AccessTokens tokens;
 	@Autowired ChatRoomService rooms;
+	@Autowired DirectChatService directChats;
+	@Autowired ChatService chats;
 	@Autowired FriendService friends;
 	@Autowired MeetingService meetings;
 	@Autowired MeetingEventLog meetingEvents;
 	@Autowired ObjectMapper json;
 	@Autowired JdbcTemplate db;
 	@Autowired SimpMessagingTemplate broker;
+
+	@Test
+	void workspacePresenceTracksFirstConnectionMeetingSwitchAndLastAbort() throws Exception {
+		int owner = participant(), peer = participant();
+		int room = rooms.create(owner, "online").chatroomId();
+		String path = "/chatroom/" + room + "/presence";
+		String host = "Bearer " + tokens.issue(owner).accessToken();
+		String guest = "Bearer " + tokens.issue(peer).accessToken();
+		try (var client = HttpClient.newHttpClient(); var observer = new Socket(client, host)) {
+			assertThat(observer.next()).startsWith("CONNECTED");
+			observer.subscribe("/topic" + path);
+			assertThat(client.send(request(path).header("Authorization", guest).build(),
+					HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+			rooms.respondToInvite(rooms.invite(room, owner).inviteToken(), peer, ChatRoomService.InviteDecision.ACCEPT);
+			int one = meetings.create(room, owner, "first").meeting().meetingId();
+			int two = meetings.create(room, owner, "second").meeting().meetingId();
+			var query = request(path).header("Authorization", host).build();
+			var initial = json.readTree(client.send(query, HttpResponse.BodyHandlers.ofString()).body());
+			assertThat(initial.get(0).get("online").asBoolean()).isTrue();
+			assertThat(initial.get(1).get("online").asBoolean()).isFalse();
+			try (var first = new Socket(client, guest)) {
+				assertThat(first.next()).startsWith("CONNECTED");
+				assertThat(observer.next()).contains("PRESENCE_CHANGED", "\"userId\":" + peer, "\"online\":true", "\"meetingId\":null");
+				first.listen("one", "/topic/meeting/" + one + "/preview");
+				assertThat(observer.next()).contains("\"meetingId\":" + one);
+				try (var second = new Socket(client, guest)) {
+					assertThat(second.next()).startsWith("CONNECTED");
+					observer.expectSilence();
+					second.listen("two", "/topic/meeting/" + two + "/preview");
+					assertThat(observer.next()).contains("\"meetingId\":" + two);
+					var snapshot = json.readTree(client.send(query, HttpResponse.BodyHandlers.ofString()).body());
+					assertThat(snapshot.get(1).get("meetingId").asInt()).isEqualTo(two);
+				}
+				assertThat(observer.next()).contains("\"online\":true", "\"meetingId\":" + one);
+				first.unsubscribe("one");
+				assertThat(observer.next()).contains("\"online\":true", "\"meetingId\":null");
+				first.listen("again", "/topic/meeting/" + one + "/preview");
+				assertThat(observer.next()).contains("\"meetingId\":" + one);
+				meetings.delete(room, one, owner);
+				assertThat(observer.next()).contains("\"online\":true", "\"meetingId\":null");
+			}
+			assertThat(observer.next()).contains("\"online\":false", "\"meetingId\":null");
+		} finally {
+			rooms.delete(room, owner);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
+		}
+	}
+
+	@Test
+	void directMessageAndReadEventsReachOnlyTheRecipientAcrossTabs() throws Exception {
+		int sender = participant(), peer = participant();
+		friends.requestById(sender, peer);
+		friends.respond(peer, sender, true);
+		int room = directChats.open(sender, peer).chatroomId();
+		String token = "Bearer " + tokens.issue(peer).accessToken();
+		try (var client = HttpClient.newHttpClient();
+				var a = new Socket(client, "Bearer " + tokens.issue(sender).accessToken());
+				var b = new Socket(client, token); var tab = new Socket(client, token)) {
+			for (var socket : java.util.List.of(a, b, tab)) assertThat(socket.next()).startsWith("CONNECTED");
+			a.personal(sender, "chatroom-events");
+			b.personal(peer, "chatroom-events");
+			tab.personal(peer, "chatroom-events");
+			var message = new ChatSendRequest("hello", "one");
+			int id = chats.send(room, sender, message).event().payload().messageId();
+			chats.send(room, sender, message);
+			for (var socket : java.util.List.of(b, tab)) {
+				assertThat(socket.next()).contains("DIRECT_MESSAGE_RECEIVED", "\"messageId\":" + id,
+						"\"senderUserId\":" + sender, "\"content\":\"hello\"", "\"at\":");
+			}
+			directChats.read(room, peer, id);
+			directChats.read(room, peer, id);
+			for (var socket : java.util.List.of(b, tab)) {
+				assertThat(socket.next()).contains("DIRECT_CHAT_READ", "\"messageId\":" + id, "\"unreadCount\":0");
+				socket.expectSilence();
+			}
+			a.expectSilence();
+		} finally {
+			db.update("DELETE FROM chatting_message WHERE chatting_room_id=?", room);
+			db.update("DELETE FROM direct_chat WHERE chatting_room_id=?", room);
+			db.update("DELETE FROM chatting_room WHERE chatting_room_id=?", room);
+			db.update("DELETE FROM friend WHERE requester_user_id=?", sender);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", sender, peer);
+		}
+	}
 
 	@Test
 	void friendAndInviteEventsReachTheirRecipientsAfterCommit() throws Exception {
@@ -64,7 +152,7 @@ class ChatLoginTests {
 				assertThat(b.next()).startsWith("CONNECTED");
 				a.personal(owner, "friend-events");
 				b.personal(peer, "friend-events");
-				friends.request(owner, login);
+				friends.requestById(owner, peer);
 				assertThat(b.next()).contains("FRIEND_REQUEST_RECEIVED", "\"requesterUserId\":" + owner,
 						"\"loginId\":\"owner-" + login + "\"", "\"nickname\":\"tester\"");
 				friends.respond(peer, owner, false);

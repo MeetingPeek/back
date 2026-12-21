@@ -8,6 +8,7 @@ import com.junsmins.meetingpeek.chat.ChatRoomMapper;
 import com.junsmins.meetingpeek.chat.ChatService;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -20,6 +21,9 @@ public class MeetingService {
 	private final MeetingMapper meetings;
 	private final ChatRoomMapper rooms;
 	private final ChatService chat;
+	private final ApplicationEventPublisher events;
+
+	public record Deleted(int roomId, int meetingId) {}
 
 	@Transactional
 	public CreatedMeeting create(int roomId, int userId, String title) {
@@ -61,6 +65,7 @@ public class MeetingService {
 		if (meetings.deleteWithRecords(roomId, meetingId) == 0) {
 			throw meetingNotFound();
 		}
+		events.publishEvent(new Deleted(roomId, meetingId));
 	}
 
 	private void lockWorkspace(int roomId) {
