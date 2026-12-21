@@ -44,7 +44,7 @@ class ChatLoginTests {
 
 	@Test
 	void friendAndInviteEventsReachTheirRecipientsAfterCommit() throws Exception {
-		int owner = participant(), peer = participant();
+		int owner = participant(), peer = participant(), member = participant();
 		int room = rooms.create(owner, "team").chatroomId();
 		String login = UUID.randomUUID().toString();
 		try (var client = HttpClient.newHttpClient()) {
@@ -55,8 +55,11 @@ class ChatLoginTests {
 			String header = "Bearer " + token.accessToken();
 			var jwt = tokens.verify(header);
 			assertThat(jwt.getExpiresAt()).isEqualTo(jwt.getIssuedAt().plusSeconds(7200));
+			rooms.respondToInvite(rooms.invite(room, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
 			try (var a = new Socket(client, header);
+					var c = new Socket(client, "Bearer " + tokens.issue(member).accessToken());
 					var b = new Socket(client, "Bearer " + tokens.issue(peer).accessToken())) {
+				assertThat(c.next()).startsWith("CONNECTED");
 				assertThat(a.next()).startsWith("CONNECTED");
 				assertThat(b.next()).startsWith("CONNECTED");
 				a.personal(owner, "friend-events");
@@ -72,11 +75,20 @@ class ChatLoginTests {
 				assertThat(a.next()).contains("FRIEND_REQUEST_ACCEPTED");
 				a.personal(owner, "chatroom-events");
 				b.personal(peer, "chatroom-events");
+				c.personal(member, "chatroom-events");
 				var rejected = rooms.inviteUser(room, owner, peer);
 				assertThat(b.next()).contains("INVITE_RECEIVED", rejected.inviteToken());
 				rooms.respondToInvite(rejected.inviteToken(), peer, ChatRoomService.InviteDecision.REJECT);
+				for (var socket : java.util.List.of(a, c)) {
+					assertThat(socket.next()).contains("INVITE_REJECTED", "\"chatroomId\":" + room,
+							"\"requesterUserId\":" + owner, "\"receiverUserId\":" + peer)
+							.doesNotContain("recipientIds", "inviteToken");
+				}
+				rooms.respondToInvite(rejected.inviteToken(), peer, ChatRoomService.InviteDecision.REJECT);
+				rooms.respondToInvite(rooms.invite(room, owner).inviteToken(), peer, ChatRoomService.InviteDecision.REJECT);
 				a.expectSilence();
 				b.expectSilence();
+				c.expectSilence();
 				var invite = rooms.inviteUser(room, owner, peer);
 				assertThat(b.next()).contains("INVITE_RECEIVED", invite.inviteToken());
 				rooms.respondToInvite(invite.inviteToken(), peer, ChatRoomService.InviteDecision.ACCEPT);
@@ -89,7 +101,7 @@ class ChatLoginTests {
 		} finally {
 			rooms.delete(room, owner);
 			db.update("DELETE FROM friend WHERE requester_user_id=?", owner);
-			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", owner, peer, member);
 		}
 	}
 

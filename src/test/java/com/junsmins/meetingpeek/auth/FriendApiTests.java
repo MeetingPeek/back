@@ -99,6 +99,41 @@ class FriendApiTests {
 	}
 
 	@Test
+	void roomMembersSeeOnlyLiveDirectInvitesForTheirRoom() throws Exception {
+		int room = rooms.create(a.id(), "team").chatroomId();
+		int other = rooms.create(a.id(), "other").chatroomId();
+		String path = "/api/chatroom/" + room + "/invites/pending";
+		try {
+			send(a, b.login()).andExpect(status().isCreated());
+			respond(b, a.id(), true).andExpect(status().isOk());
+			rooms.respondToInvite(rooms.invite(room, a.id()).inviteToken(), c.id(), ChatRoomService.InviteDecision.ACCEPT);
+			rooms.invite(room, a.id());
+			rooms.inviteUser(other, a.id(), b.id());
+			list(path, a).andExpect(content().json("[]"));
+			var invite = rooms.inviteUser(room, a.id(), b.id());
+			mvc.perform(get(path).header("Authorization", b.header()))
+					.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CHAT_ACCESS_DENIED"));
+			list(path, c).andExpect(jsonPath("$.length()").value(1))
+					.andExpect(jsonPath("$[0].length()").value(3))
+					.andExpect(jsonPath("$[0].receiverUserId").value(b.id()))
+					.andExpect(jsonPath("$[0].requesterUserId").value(a.id()))
+					.andExpect(jsonPath("$[0].expiresAt").isString());
+			decide(invite.inviteToken(), b, "REJECT").andExpect(status().isOk());
+			list(path, c).andExpect(content().json("[]"));
+			rooms.inviteUser(room, a.id(), b.id());
+			db.update("UPDATE chatting_room_invitation SET expires_at=now() WHERE chatting_room_id=?", room);
+			list(path, a).andExpect(content().json("[]"));
+			decide(rooms.inviteUser(room, a.id(), b.id()).inviteToken(), b, "ACCEPT").andExpect(status().isOk());
+			list(path, b).andExpect(content().json("[]"));
+		} finally {
+			rooms.delete(room, a.id());
+			rooms.delete(other, a.id());
+		}
+		mvc.perform(get(path).header("Authorization", a.header()))
+				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CHATROOM_NOT_FOUND"));
+	}
+
+	@Test
 	void onlyInvitedFriendCanViewAndConsumePendingInvite() throws Exception {
 		String inbox = "/api/chatroom/invites/received";
 		int room = rooms.create(a.id(), "team").chatroomId();

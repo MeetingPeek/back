@@ -75,13 +75,13 @@ public interface ChatRoomMapper {
 	void deleteMember(@Param("roomId") int roomId, @Param("userId") int userId);
 
 	@Select("""
-			SELECT invitation_id, chatting_room_id, receiver_user_id, status, expires_at
+			SELECT invitation_id, chatting_room_id, requester_user_id, receiver_user_id, status, expires_at
 			FROM chatting_room_invitation WHERE token_hash = #{tokenHash}
 			""")
 	Invite findInvite(String tokenHash);
 
 	@Select("""
-			SELECT invitation_id, chatting_room_id, receiver_user_id, status, expires_at
+			SELECT invitation_id, chatting_room_id, requester_user_id, receiver_user_id, status, expires_at
 			FROM chatting_room_invitation WHERE token_hash = #{tokenHash} FOR UPDATE
 			""")
 	Invite lockInvite(String tokenHash);
@@ -106,6 +106,15 @@ public interface ChatRoomMapper {
 			AND status = 'PENDING' AND expires_at > now())
 			""")
 	boolean hasPendingInvite(@Param("roomId") int roomId, @Param("receiver") int receiver);
+
+	@Select("""
+			SELECT receiver_user_id, requester_user_id, expires_at
+			FROM chatting_room_invitation
+			WHERE chatting_room_id = #{roomId} AND receiver_user_id IS NOT NULL
+			  AND status = 'PENDING' AND expires_at > now()
+			ORDER BY created_at DESC, invitation_id DESC
+			""")
+	List<ChatRoomService.PendingDirectInvite> pendingInvites(int roomId);
 
 	@Select(value = """
 			INSERT INTO chatting_room_invitation
@@ -158,6 +167,7 @@ public interface ChatRoomMapper {
 	@Delete("DELETE FROM chatting_room WHERE chatting_room_id = #{roomId}")
 	void deleteRoom(int roomId);
 
-	record Invite(int invitationId, int chatroomId, Integer receiverUserId, String status, OffsetDateTime expiresAt) {
+	record Invite(int invitationId, int chatroomId, int requesterUserId, Integer receiverUserId,
+			String status, OffsetDateTime expiresAt) {
 	}
 }
