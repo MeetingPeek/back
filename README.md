@@ -37,6 +37,8 @@ Java 21과 Docker Compose가 필요합니다. 저장소를 클론한 뒤 루트 
 
 Spring에서 `AiClient`를 주입받아 FastAPI의 기능별 경로를 전달합니다. 일반 요청에는 `postJson(path, body, responseType)`을, SSE 응답에는 `stream(path, body)`을 사용합니다. `stream`이 반환한 `SseEmitter`를 컨트롤러에서 반환하면 FastAPI의 이벤트를 프론트에 전달합니다.
 
+맞춤법·띄어쓰기 교정은 로그인 토큰과 함께 `POST /api/ai/proofread`에 `{"text":"회의를 시작 할게요."}`를 보냅니다. Spring은 FastAPI의 `POST /internal/ai/proofread`를 호출해 `{"correctedText":"회의를 시작할게요."}` 형식으로 반환합니다. 교정 요청은 작성 중인 텍스트만 전달하며, 채팅 전송이나 보드 저장은 기존 API에서 처리합니다.
+
 `AI_CONNECT_TIMEOUT`의 기본값은 2초, `AI_RESPONSE_TIMEOUT`의 기본값은 20초입니다. AI 서버 오류는 공통 JSON 형식의 `502` 또는 `504`로 반환합니다. SSE 전송이 시작된 뒤에는 같은 형식의 본문을 `error` 이벤트로 전달합니다.
 
 ## pgvector
