@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 @RequiredArgsConstructor
@@ -17,6 +18,8 @@ public class ChatService {
 	private final ChatMapper mapper;
 	private final ChatRoomMapper rooms;
 	private final ApplicationEventPublisher events;
+	private final PeekQuestionMapper peek;
+	private final ObjectMapper json;
 
 	@Transactional
 	public SendResult send(int roomId, int userId, ChatSendRequest request) {
@@ -37,6 +40,8 @@ public class ChatService {
 		if (inserted != null) {
 			if (friendId != null) {
 				events.publishEvent(new ChatRoomNotifications.DirectDelivery(friendId, roomId, inserted));
+			} else if (WorkspacePeekWorker.MENTION.matcher(request.content()).find()) {
+				peek.enqueue(inserted.messageId());
 			}
 			return new SendResult(ChatEvent.from(inserted), true);
 		}
@@ -52,12 +57,10 @@ public class ChatService {
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public HistoryPage history(int roomId, int userId, Long before, int limit) {
 		requireMember(roomId, userId);
-		List<ChatMessage> rows = mapper.history(roomId, before, limit + 1);
-		if (rows.size() <= limit) {
-			return new HistoryPage(rows.stream().map(ChatEvent::from).toList(), null);
-		}
-		return new HistoryPage(rows.subList(0, limit).stream().map(ChatEvent::from).toList(),
-				rows.get(limit - 1).messageId());
+		var rows = mapper.history(roomId, before, limit + 1);
+		var messages = rows.stream().limit(limit).map(row -> row.peekCards() == null
+				? ChatEvent.from(row.message()) : ChatEvent.peek(row.message(), json.readTree(row.peekCards()))).toList();
+		return new HistoryPage(messages, rows.size() > limit ? rows.get(limit - 1).messageId() : null);
 	}
 
 	public void requireMember(int roomId, int userId) {
