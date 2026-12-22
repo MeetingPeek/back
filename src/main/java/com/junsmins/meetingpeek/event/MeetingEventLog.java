@@ -25,7 +25,7 @@ public class MeetingEventLog {
 	public record Appended(int meetingId, MeetingEvent event) {}
 	public record Operation(String id, String body) {}
 
-	private static final Set<String> TYPES = Set.of("MEMO", "TEXT", "RECT", "ELLIPSE", "ARROW", "STROKE");
+	private static final Set<String> TYPES = Set.of("MEMO", "TEXT", "RECT", "ELLIPSE", "DIAMOND", "ARROW", "STROKE");
 	private final MeetingEventMapper mapper;
 	private final ChatService chat;
 	private final ObjectMapper json;

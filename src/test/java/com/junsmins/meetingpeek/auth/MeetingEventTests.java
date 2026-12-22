@@ -13,6 +13,7 @@ import com.junsmins.meetingpeek.canvas.CanvasEdits;
 import com.junsmins.meetingpeek.canvas.CanvasEdits.Edit;
 import com.junsmins.meetingpeek.canvas.CanvasService;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
@@ -177,6 +178,85 @@ class MeetingEventTests {
 		}
 		assertThat(canvas.current(meeting, user).elements()).hasSize(1);
 		assertThat(deliveries.committed).hasSize(1);
+	}
+
+	@Test
+	void diamondLayerChangesKeepOtherFieldsAndSnapshotOrder() {
+		var diamond = edits.apply(meeting, user, new Edit("diamond", "ELEMENT_CREATE", null, "DIAMOND",
+				json.createObjectNode().put("width", 80), null));
+		assertThat(diamond.payload().get("type").asString()).isEqualTo("DIAMOND");
+		var initial = canvas.current(meeting, user).elements().getFirst();
+		assertThat(initial.type()).isEqualTo(CanvasService.Type.DIAMOND);
+		assertThat(initial.data().get("fill").asString()).isEqualTo("white");
+		assertThat(initial.data().get("z").asInt()).isZero();
+
+		var rect = edits.apply(meeting, user, new Edit("rect", "ELEMENT_CREATE", null, "RECT",
+				json.createObjectNode().put("z", -1_000_000), null));
+		var changed = edits.apply(meeting, user, new Edit("front", "ELEMENT_UPDATE", diamond.el(), null,
+				json.createObjectNode().put("z", 1_000_000), null));
+		assertThat(changed.payload().get("before").get("data")).isEqualTo(initial.data());
+		var elements = canvas.current(meeting, user).elements();
+		assertThat(elements).extracting(CanvasService.Element::elementId).containsExactly(diamond.el(), rect.el());
+		assertThat(elements.getFirst().version()).isEqualTo(1);
+		assertThat(elements.getFirst().data()).isEqualTo(initial.data().deepCopy().put("z", 1_000_000));
+		assertThat(elements.getLast().data().get("z").asInt()).isEqualTo(-1_000_000);
+		var deleted = edits.apply(meeting, user, new Edit("erase", "ELEMENT_DELETE", diamond.el(), null, null, 1));
+		assertThat(deleted.payload().get("before").get("type").asString()).isEqualTo("DIAMOND");
+		assertThat(canvas.current(meeting, user).elements()).containsExactly(elements.getLast());
+	}
+
+	@Test
+	void arrowLinksCanBeClearedIndividuallyAndSurviveTargetChanges() {
+		int id = edits.apply(meeting, user, new Edit("target", "ELEMENT_CREATE", null, "DIAMOND",
+				json.createObjectNode(), null)).el();
+		var data = json.createObjectNode();
+		data.set("points", json.readTree("[[0,0],[20,30]]"));
+		data.putObject("startLink").put("elementId", id + 100).put("x", 0).put("y", 1);
+		data.putObject("endLink").put("elementId", id).put("x", 1).put("y", 0.5);
+		var arrow = edits.apply(meeting, user, new Edit("arrow", "ELEMENT_CREATE", null, "ARROW", data, null));
+		var saved = canvas.current(meeting, user).elements().getLast();
+		assertThat(saved.data()).isEqualTo(arrow.payload().get("data"));
+		assertThat(saved.data().get("startLink")).isEqualTo(data.get("startLink"));
+		assertThat(saved.data().get("endLink")).isEqualTo(data.get("endLink"));
+
+		var patch = json.createObjectNode().putNull("startLink");
+		patch.set("points", json.readTree("[[2,3],[20,30]]"));
+		var update = edits.apply(meeting, user, new Edit("detach", "ELEMENT_UPDATE", arrow.el(), null, patch, null));
+		assertThat(update.payload().get("before").get("data")).isEqualTo(saved.data());
+		assertThat(update.payload().get("data")).isEqualTo(patch);
+		var detached = canvas.current(meeting, user).elements().getLast();
+		assertThat(detached.data()).isEqualTo(saved.data().deepCopy().setAll(patch));
+		edits.apply(meeting, user, new Edit("move", "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", 10), null));
+		assertThat(canvas.current(meeting, user).elements().getLast()).isEqualTo(detached);
+		edits.apply(meeting, user, new Edit("erase", "ELEMENT_DELETE", id, null, null, 1));
+		assertThat(canvas.current(meeting, user).elements()).containsExactly(detached);
+	}
+
+	@Test
+	void invalidLayersAndLinksLeaveNoEvents() {
+		for (String z : List.of("1.5", "\"1\"", "null", "1000001", "-1000001", "4294967296")) {
+			var data = json.createObjectNode();
+			data.set("z", json.readTree(z));
+			rejectCreate("MEMO", data);
+		}
+		rejectCreate("DIAMOND", json.createObjectNode().putNull("endLink"));
+		var arrow = json.createObjectNode();
+		arrow.set("points", json.readTree("[[0,0],[1,1]]"));
+		var link = json.createObjectNode().put("elementId", 1).put("x", 0).put("y", 1);
+		for (var invalid : List.of(link.deepCopy().put("elementId", 0), link.deepCopy().put("elementId", -1),
+				link.deepCopy().put("elementId", 1.5), link.deepCopy().put("elementId", "1"),
+				link.deepCopy().put("x", -0.1), link.deepCopy().put("y", 1.1),
+				link.deepCopy().put("extra", 1), json.createObjectNode().put("x", 0).put("elementId", 1))) {
+			arrow.set("startLink", invalid);
+			rejectCreate("ARROW", arrow);
+		}
+		assertThat(canvas.current(meeting, user).lastAppliedSeq()).isZero();
+	}
+
+	private void rejectCreate(String type, ObjectNode data) {
+		var edit = new Edit("bad", "ELEMENT_CREATE", null, type, data, null);
+		assertThatThrownBy(() -> edits.apply(meeting, user, edit)).as("%s %s", type, data)
+				.isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("INVALID_REQUEST"));
 	}
 
 	private int stroke() {
