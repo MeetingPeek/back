@@ -21,7 +21,7 @@ public class CanvasService {
 	private final ChatService chat;
 	private final ObjectMapper json;
 
-	public enum Type { MEMO, TEXT, RECT, ELLIPSE, ARROW, STROKE }
+	public enum Type { MEMO, TEXT, RECT, ELLIPSE, DIAMOND, ARROW, STROKE }
 	public record Element(int elementId, Type type, ObjectNode data, int version) {}
 	public record Snapshot(List<Element> elements, long lastAppliedSeq) {}
 

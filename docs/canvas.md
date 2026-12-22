@@ -14,14 +14,14 @@ Authorization: Bearer <accessToken>
 ```json
 {
   "elements": [
-    {"elementId":4,"type":"TEXT","data":{"x":20,"y":30,"text":"결정 사항"},"version":1},
-    {"elementId":7,"type":"STROKE","data":{"x":10,"y":5,"width":4,"height":9,"points":[[0,0],[4,9]]},"version":0}
+    {"elementId":4,"type":"TEXT","data":{"x":20,"y":30,"z":1,"text":"결정 사항"},"version":1},
+    {"elementId":7,"type":"STROKE","data":{"x":10,"y":5,"width":4,"height":9,"z":0,"points":[[0,0],[4,9]]},"version":0}
   ],
   "lastAppliedSeq":80
 }
 ```
 
-- elements는 삭제되지 않은 요소만 elementId 오름차순으로 담는다. 뒤에 있는 요소를 위에 그린다.
+- elements는 삭제되지 않은 요소만 elementId 오름차순으로 담는다. 화면은 z가 큰 요소를 앞에 그리고, z가 같으면 elementId가 큰 요소를 앞에 그린다. 예시에서는 TEXT가 STROKE보다 앞에 보인다.
 - elementId는 PostgreSQL이 부여하는 정수다. version은 해당 요소의 수정 버전이며 0부터 시작한다.
 - lastAppliedSeq는 요소 목록과 같은 시점에 읽은 **회의 전체**의 마지막 이벤트 순번이다. 채팅도 포함한다. 이벤트가 없으면 0이다. 요소를 전부 삭제해도 순번은 유지된다.
 - 회의 생성 응답의 초기 canvas.seq는 기존 계약대로 0이다. 이 조회 API는 lastAppliedSeq를 사용한다.
@@ -37,12 +37,26 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 | TEXT | text | text, fontSize, textAlign, textColor |
 | RECT | rect | fill |
 | ELLIPSE | ellipse | fill |
-| ARROW | arrow | points에 시작점과 끝점 |
+| DIAMOND | diamond | fill (RECT, ELLIPSE와 같은 기본값 white) |
+| ARROW | arrow | points에 정확히 두 점, 시작점 연결 startLink와 끝점 연결 endLink |
 | STROKE | stroke | points에 순서대로 그린 펜 좌표 |
 
-- 공통 필드는 왼쪽 위 위치 x, y와 음수가 아닌 width, height다. points는 이 위치를 기준으로 한 상대 좌표 [dx, dy]의 배열이다. 예시의 마지막 점은 캔버스 좌표 (14, 14)다.
+- 공통 필드는 왼쪽 위 위치 x, y와 음수가 아닌 width, height, 앞뒤 순서 z다. points는 이 위치를 기준으로 한 상대 좌표 [dx, dy]의 배열이다. 예시의 마지막 점은 캔버스 좌표 (14, 14)다.
+- z는 -1,000,000 이상 1,000,000 이하의 정수다. 생성 시 생략하면 0으로 저장하고, 기존 데이터에 없으면 화면에서 0으로 읽는다. 소수, 문자열, null, 범위 밖 값은 `INVALID_REQUEST`로 거절한다.
 - 글자 크기는 12~72, 정렬은 left, center, right다. 색상은 이름으로 저장한다. 배경은 yellow, blue, green, pink, white, none, 글자는 ink, white, yellow, blue, green, pink를 지원한다.
 - 조회 시 소문자 종류도 대문자로 변환하고 기존 회의 테스트에 쓰인 NOTE는 MEMO로 읽는다. 화면에서 fromRow를 재사용할 때는 elementId를 element_id로, type을 소문자로 바꾼다. 화면 내부 ID는 문자열로 맞춘다.
+
+### 화살표 연결
+
+`ARROW`에만 다음과 같이 연결을 지정할 수 있다.
+
+```json
+{"points":[[0,0],[80,40]],"startLink":{"elementId":7,"x":1,"y":0.5},"endLink":null}
+```
+
+- 각 연결은 null 또는 elementId, x, y 세 필드만 가진 객체다. elementId는 1 이상의 정수이며 x, y는 각각 대상의 너비와 높이에 대한 0 이상 1 이하의 유한한 비율이다. 예시의 시작점은 요소 7의 오른쪽 변 중앙에 붙는다.
+- 생성 시 생략한 연결은 null이다. 수정 시 null은 해당 연결을 끊고, 생략한 쪽은 유지한다. points와 연결을 함께 수정할 수 있다.
+- 서버는 대상의 존재를 검사하지 않으며 대상이 이동하거나 삭제돼도 화살표를 변경하지 않는다. 화면은 대상이 있으면 연결 위치를 계산하고 없으면 저장된 points를 사용한다. 연결을 끊어 저장하려면 화면에서 별도로 수정 요청을 보낸다.
 
 ## 실시간 연동 · #14
 
@@ -64,6 +78,7 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 ```
 
 - 생성 결과의 event.el이 실제 elementId다. 생성 확인 후 수정·삭제한다. 위치 등 본문 이외의 속성은 서버 순번이 늦은 값으로 덮고 나머지는 유지한다.
+- z만 바꾸거나 화살표의 startLink, endLink, points를 수정할 때는 baseVersion을 생략할 수 있다. 수정 한 건마다 version이 1 증가한다. 수정 이벤트의 payload.data에는 바뀐 값만, payload.before.data에는 수정 전 속성 전체가 남는다.
 - 메모·텍스트 본문 수정에는 편집을 시작할 때의 요소 버전인 baseVersion이 필요하다. 삭제에는 삭제를 요청할 때 본 요소 버전이 필요하다. 버전이 달라졌으면 ERR_ELEMENT_VERSION_CONFLICT를 응답하며 변경과 이벤트를 저장하지 않는다.
 - 응답은 {meetingId, clientOperationId, event, error}다. 성공 시 event를 방송과 같은 sync.receive에 넣고 seq로 중복을 걸러낸다. 실패 시 error.code와 error.message를 확인한다. 삭제된 요소는 ERR_ELEMENT_DELETED다. STOMP에서는 HTTP 상태 대신 오류 코드를 쓴다.
 - clientOperationId는 영문·숫자·밑줄·하이픈 1~100자다. 같은 회의·사용자의 동일 요청 재시도는 기존 결과만 돌려준다. 같은 키로 내용을 바꾸면 ERR_OPERATION_REUSED다. 미확인 작업은 재연결 후 같은 키와 본문으로 다시 보낸다.

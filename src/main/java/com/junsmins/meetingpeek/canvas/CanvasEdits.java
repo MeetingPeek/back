@@ -66,7 +66,7 @@ public class CanvasEdits {
 
 	// front/src/canvas/schema.js와 같은 기본값. 수정에는 요청한 필드만 포함한다.
 	private ObjectNode validate(String type, ObjectNode data, boolean create) {
-		ObjectNode defaults = json.createObjectNode().put("x", 0).put("y", 0).put("width", 0).put("height", 0);
+		ObjectNode defaults = json.createObjectNode().put("x", 0).put("y", 0).put("width", 0).put("height", 0).put("z", 0);
 		switch (type) {
 			case "MEMO", "TEXT" -> {
 				boolean memo = type.equals("MEMO");
@@ -74,10 +74,11 @@ public class CanvasEdits {
 						.put("textAlign", memo ? "center" : "left").put("textColor", "ink");
 				if (memo) defaults.put("fill", "yellow");
 			}
-			case "RECT", "ELLIPSE" -> defaults.put("fill", "white");
+			case "RECT", "ELLIPSE", "DIAMOND" -> defaults.put("fill", "white");
 			case "ARROW", "STROKE" -> {
 				if (create && !data.has("points")) throw invalid();
 				defaults.putArray("points");
+				if (type.equals("ARROW")) defaults.putNull("startLink").putNull("endLink");
 			}
 			default -> throw invalid();
 		}
@@ -88,6 +89,8 @@ public class CanvasEdits {
 			if (!defaults.has(key)) throw invalid();
 			boolean valid = switch (key) {
 				case "x", "y" -> finite(v);
+				case "z" -> v.isIntegralNumber() && Math.abs(v.asDouble()) <= 1_000_000;
+				case "startLink", "endLink" -> link(v);
 				case "width", "height" -> finite(v) && v.asDouble() >= 0;
 				case "fontSize" -> finite(v) && v.asDouble() >= 12 && v.asDouble() <= 72;
 				case "text" -> v.isString() && v.asString().length() <= 10000 && !v.asString().contains("\0");
@@ -102,6 +105,18 @@ public class CanvasEdits {
 		}
 		if (create) defaults.setAll(data);
 		return create ? defaults : data;
+	}
+
+	private static boolean link(JsonNode value) {
+		if (value.isNull()) return true;
+		if (!value.isObject() || value.size() != 3) return false;
+		var id = value.path("elementId");
+		return id.isIntegralNumber() && id.bigIntegerValue().signum() > 0
+				&& ratio(value.get("x")) && ratio(value.get("y"));
+	}
+
+	private static boolean ratio(JsonNode value) {
+		return finite(value) && value.asDouble() >= 0 && value.asDouble() <= 1;
 	}
 
 	static boolean points(JsonNode points, int max) {
