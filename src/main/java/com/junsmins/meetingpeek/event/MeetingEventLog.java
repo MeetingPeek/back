@@ -142,7 +142,7 @@ public class MeetingEventLog {
 		return result;
 	}
 
-	private MeetingEvent event(MeetingEventMapper.Row row) {
+	MeetingEvent event(MeetingEventMapper.Row row) {
 		return new MeetingEvent(row.seq(), row.type(), row.who(), row.el(),
 				row.payload() == null ? null : json.readTree(row.payload()), row.at());
 	}

@@ -33,19 +33,19 @@ public class MeetingService {
 		int meetingId = meetings.insert(roomId, title.strip(), userId);
 		meetings.insertChat(meetingId);
 		// 캔버스는 회의의 요소로 구성된다. 생성 직후에는 요소와 이벤트가 없다.
-		return new CreatedMeeting(meetings.find(roomId, meetingId), new InitialCanvas(List.of(), 0));
+		return new CreatedMeeting(meetings.find(roomId, meetingId, userId), new InitialCanvas(List.of(), 0));
 	}
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public List<Meeting> list(int roomId, int userId) {
 		requireWorkspaceMember(roomId, userId);
-		return meetings.list(roomId);
+		return meetings.list(roomId, userId);
 	}
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Meeting detail(int roomId, int meetingId, int userId) {
 		requireWorkspaceMember(roomId, userId);
-		return requireMeeting(roomId, meetingId);
+		return requireMeeting(roomId, meetingId, userId);
 	}
 
 	@Transactional
@@ -55,7 +55,7 @@ public class MeetingService {
 		if (meetings.updateTitle(roomId, meetingId, title.strip()) == 0) {
 			throw meetingNotFound();
 		}
-		return meetings.find(roomId, meetingId);
+		return meetings.find(roomId, meetingId, userId);
 	}
 
 	@Transactional
@@ -88,14 +88,14 @@ public class MeetingService {
 
 	private void requireCanManageMeeting(int roomId, int meetingId, int userId) {
 		int ownerId = requireWorkspaceMember(roomId, userId);
-		Meeting meeting = requireMeeting(roomId, meetingId);
+		Meeting meeting = requireMeeting(roomId, meetingId, userId);
 		if (ownerId != userId && !Objects.equals(meeting.creatorId(), userId)) {
 			throw new ApiException(HttpStatus.FORBIDDEN, "MEETING_NOT_OWNER", "워크스페이스 방장 또는 회의 작성자만 변경할 수 있습니다.");
 		}
 	}
 
-	private Meeting requireMeeting(int roomId, int meetingId) {
-		Meeting meeting = meetings.find(roomId, meetingId);
+	private Meeting requireMeeting(int roomId, int meetingId, int userId) {
+		Meeting meeting = meetings.find(roomId, meetingId, userId);
 		if (meeting == null) {
 			throw meetingNotFound();
 		}
