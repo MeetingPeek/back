@@ -88,7 +88,7 @@ class ChatLoginTests {
 			}
 			assertThat(observer.next()).contains("\"online\":false", "\"meetingId\":null");
 		} finally {
-			rooms.delete(room, owner);
+			deleteWorkspace(room, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
 		}
 	}
@@ -191,7 +191,7 @@ class ChatLoginTests {
 				a.expectSilence();
 			}
 		} finally {
-			rooms.delete(room, owner);
+			deleteWorkspace(room, owner);
 			db.update("DELETE FROM friend WHERE requester_user_id=?", owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", owner, peer, member);
 		}
@@ -238,7 +238,7 @@ class ChatLoginTests {
 				assertParticipants(client, path, host, owner);
 			}
 		} finally {
-			rooms.delete(room, owner);
+			deleteWorkspace(room, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
 		}
 	}
@@ -317,9 +317,16 @@ class ChatLoginTests {
 				assertThat(b.frames.poll(500, TimeUnit.MILLISECONDS)).isNull();
 			}
 		} finally {
-			rooms.delete(room, owner);
+			deleteWorkspace(room, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, peer);
 		}
+	}
+
+	private void deleteWorkspace(int room, int owner) {
+		rooms.members(room, owner).stream()
+				.filter(member -> !member.owner())
+				.forEach(member -> rooms.leave(room, member.userId()));
+		rooms.delete(room, owner);
 	}
 
 	private int participant() {
@@ -473,7 +480,7 @@ class ChatLoginTests {
 						Integer.class, meeting)).isEqualTo(2);
 			}
 		} finally {
-			rooms.delete(room, owner);
+			deleteWorkspace(room, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, member);
 		}
 	}

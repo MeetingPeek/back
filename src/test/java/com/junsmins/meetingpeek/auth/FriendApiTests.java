@@ -198,7 +198,7 @@ class FriendApiTests {
 			decide(rooms.inviteUser(room, a.id(), b.id()).inviteToken(), b, "ACCEPT").andExpect(status().isOk());
 			list(path, b).andExpect(content().json("[]"));
 		} finally {
-			rooms.delete(room, a.id());
+			deleteWorkspace(room, a);
 			rooms.delete(other, a.id());
 		}
 		mvc.perform(get(path).header("Authorization", a.header()))
@@ -241,8 +241,49 @@ class FriendApiTests {
 			list(inbox, b).andExpect(content().json("[]"));
 			direct(room, a, b).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHATROOM_ALREADY_MEMBER"));
 		} finally {
-			rooms.delete(room, a.id());
+			deleteWorkspace(room, a);
 		}
+	}
+
+	@Test
+	void workspaceOwnerCanLeaveWithSuccessorAndOnlyLastOwnerCanDelete() throws Exception {
+		int room = rooms.create(a.id(), "team").chatroomId();
+		String path = "/api/chatroom/" + room;
+		String leavePath = path + "/member/me";
+		try {
+			rooms.respondToInvite(rooms.invite(room, a.id()).inviteToken(), b.id(), ChatRoomService.InviteDecision.ACCEPT);
+			mvc.perform(delete(path).header("Authorization", a.header()))
+					.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHATROOM_HAS_OTHER_MEMBERS"));
+			mvc.perform(delete(path).header("Authorization", b.header()))
+					.andExpect(status().isForbidden());
+			mvc.perform(delete(leavePath).header("Authorization", a.header()))
+					.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHATROOM_OWNER_CANNOT_LEAVE"));
+			mvc.perform(delete(leavePath).header("Authorization", a.header()).param("successorId", String.valueOf(c.id())))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CHATROOM_OWNER_TARGET_INVALID"));
+			mvc.perform(delete(leavePath).header("Authorization", b.header()).param("successorId", String.valueOf(a.id())))
+					.andExpect(status().isForbidden());
+			assertThat(rooms.members(room, a.id())).hasSize(2);
+
+			mvc.perform(delete(leavePath).header("Authorization", a.header()).param("successorId", String.valueOf(b.id())))
+					.andExpect(status().isNoContent());
+			assertThat(rooms.list(a.id())).isEmpty();
+			assertThat(rooms.members(room, b.id())).singleElement()
+					.satisfies(member -> assertThat(member.owner()).isTrue());
+			mvc.perform(delete(leavePath).header("Authorization", b.header()))
+					.andExpect(status().isConflict());
+			mvc.perform(delete(path).header("Authorization", b.header())).andExpect(status().isNoContent());
+			assertThat(rooms.list(b.id())).isEmpty();
+		} finally {
+			if (!rooms.list(a.id()).isEmpty()) deleteWorkspace(room, a);
+			else if (!rooms.list(b.id()).isEmpty()) deleteWorkspace(room, b);
+		}
+	}
+
+	private void deleteWorkspace(int room, User owner) {
+		rooms.members(room, owner.id()).stream()
+				.filter(member -> !member.owner())
+				.forEach(member -> rooms.leave(room, member.userId()));
+		rooms.delete(room, owner.id());
 	}
 
 	@Test

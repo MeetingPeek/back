@@ -80,7 +80,12 @@ class MeetingEventTests {
 
 	@AfterEach
 	void cleanup() {
-		if (room != 0) rooms.delete(room, user);
+		if (room != 0) {
+			rooms.members(room, user).stream()
+					.filter(member -> !member.owner())
+					.forEach(member -> rooms.leave(room, member.userId()));
+			rooms.delete(room, user);
+		}
 		db.update("DELETE FROM users WHERE user_id IN (?, ?)", user, stranger);
 	}
 
