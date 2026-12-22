@@ -25,7 +25,8 @@ interface WorkspacePeekMapper {
 			         EXISTS (
 			             SELECT 1 FROM event e
 			             LEFT JOIN meeting_chat_message c ON c.meeting_chat_id = e.meeting_chat_id
-			             JOIN terms t ON strpos(lower(concat_ws(' ', c.content, e.payload #>> '{data,text}')), t.term) > 0
+			             JOIN terms t ON strpos(lower(concat_ws(' ', c.content,
+			                 e.payload #>> '{data,text}', e.payload #>> '{data,cells}')), t.term) > 0
 			             WHERE e.meeting_id = m.meeting_id
 			         ) DESC, m.created_at DESC, m.meeting_id DESC
 			LIMIT 8
@@ -35,7 +36,8 @@ interface WorkspacePeekMapper {
 	@Select(MeetingEventMapper.EVENTS + """
 			ORDER BY EXISTS (
 			    SELECT 1 FROM regexp_split_to_table(#{terms}, ' ') AS term
-			    WHERE term <> '' AND strpos(lower(concat_ws(' ', c.content, e.payload #>> '{data,text}')), term) > 0
+			    WHERE term <> '' AND strpos(lower(concat_ws(' ', c.content,
+			        e.payload #>> '{data,text}', e.payload #>> '{data,cells}')), term) > 0
 			) DESC, e.sequence_no DESC
 			LIMIT 55
 			""")

@@ -18,6 +18,10 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class CanvasEdits {
+	private static final int TABLE_SIDE_LIMIT = 10;
+	private static final int TABLE_CELL_LIMIT = 200;
+	private static final int TABLE_TEXT_LIMIT = 8000;
+
 	public record Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer baseVersion) {}
 
@@ -46,7 +50,7 @@ public class CanvasEdits {
 			if (delete) return requireChanged(mapper.delete(meetingId, id, requireBaseVersion(edit)));
 			String type = mapper.type(meetingId, id).toUpperCase(Locale.ROOT);
 			var patch = validate("NOTE".equals(type) ? "MEMO" : type, edit.data(), false);
-			Integer baseVersion = patch.has("text") ? requireBaseVersion(edit) : null;
+			Integer baseVersion = patch.has("text") || patch.has("cells") ? requireBaseVersion(edit) : null;
 			return requireChanged(mapper.patch(meetingId, id, patch.toString(), baseVersion));
 		});
 	}
@@ -75,6 +79,11 @@ public class CanvasEdits {
 				if (memo) defaults.put("fill", "yellow");
 			}
 			case "RECT", "ELLIPSE", "DIAMOND" -> defaults.put("fill", "white");
+			case "TABLE" -> {
+				defaults.put("width", 312).put("height", 132);
+				var grid = defaults.putArray("cells");
+				for (int i = 0; i < 3; i++) grid.addArray().add("").add("").add("");
+			}
 			case "ARROW", "STROKE" -> {
 				if (create && !data.has("points")) throw invalid();
 				defaults.putArray("points");
@@ -94,6 +103,7 @@ public class CanvasEdits {
 				case "width", "height" -> finite(v) && v.asDouble() >= 0;
 				case "fontSize" -> finite(v) && v.asDouble() >= 12 && v.asDouble() <= 72;
 				case "text" -> v.isString() && v.asString().length() <= 10000 && !v.asString().contains("\0");
+				case "cells" -> cells(v);
 				case "textAlign" -> v.isString() && Set.of("left", "center", "right").contains(v.asString());
 				case "textColor", "fill" -> v.isString() && Set.of("yellow", "blue", "green", "pink", "white",
 						key.equals("fill") ? "none" : "ink").contains(v.asString());
@@ -113,6 +123,21 @@ public class CanvasEdits {
 		var id = value.path("elementId");
 		return id.isIntegralNumber() && id.bigIntegerValue().signum() > 0
 				&& ratio(value.get("x")) && ratio(value.get("y"));
+	}
+
+	private static boolean cells(JsonNode value) {
+		if (!value.isArray() || value.isEmpty() || value.size() > TABLE_SIDE_LIMIT) return false;
+		int columns = value.get(0).size();
+		if (columns == 0 || columns > TABLE_SIDE_LIMIT) return false;
+		int length = 0;
+		for (var row : value) {
+			if (!row.isArray() || row.size() != columns) return false;
+			for (var cell : row) {
+				if (!cell.isString() || cell.asString().length() > TABLE_CELL_LIMIT || cell.asString().contains("\0")) return false;
+				length += cell.asString().length();
+			}
+		}
+		return length <= TABLE_TEXT_LIMIT;
 	}
 
 	private static boolean ratio(JsonNode value) {

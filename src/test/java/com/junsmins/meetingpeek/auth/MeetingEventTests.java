@@ -238,6 +238,37 @@ class MeetingEventTests {
 	}
 
 	@Test
+	void tableCellsPersistInSnapshotAndHistoryAndRequireCurrentVersion() {
+		var initial = json.createObjectNode();
+		initial.set("cells", json.readTree("[[\"안건\",\"담당자\"],[\"배포\",\"현준\"]]"));
+		var created = edits.apply(meeting, user, new Edit("table", "ELEMENT_CREATE", null, "TABLE", initial, null));
+		var patch = json.createObjectNode();
+		patch.set("cells", json.readTree("[[\"안건\",\"담당자\"],[\"배포\",\"성민\"],[\"검증\",\"현준\"]]"));
+		assertThatThrownBy(() -> edits.apply(meeting, user, new Edit("missing", "ELEMENT_UPDATE", created.el(), null, patch, null)))
+				.isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("INVALID_REQUEST"));
+		var updated = edits.apply(meeting, user, new Edit("edit", "ELEMENT_UPDATE", created.el(), null, patch, 0));
+		assertThat(updated.payload().at("/before/data/cells")).isEqualTo(initial.get("cells"));
+		assertThat(updated.payload().at("/data/cells")).isEqualTo(patch.get("cells"));
+		assertThatThrownBy(() -> edits.apply(meeting, user, new Edit("stale", "ELEMENT_UPDATE", created.el(), null, initial, 0)))
+				.isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_VERSION_CONFLICT"));
+		var current = canvas.current(meeting, user);
+		assertThat(current.lastAppliedSeq()).isEqualTo(2);
+		assertThat(current.elements().getFirst().type()).isEqualTo(CanvasService.Type.TABLE);
+		assertThat(current.elements().getFirst().data().get("cells")).isEqualTo(patch.get("cells"));
+		assertThat(log.history(meeting, user, 0, null, 10).items()).containsExactly(created, updated);
+	}
+
+	@Test
+	void malformedTableCellsDoNotCreateCanvasEvents() {
+		for (String cells : List.of("[]", "[[]]", "[[\"안건\"],[\"안건\",\"담당\"]]", "[[null]]", "[[1]]")) {
+			var data = json.createObjectNode();
+			data.set("cells", json.readTree(cells));
+			rejectCreate("TABLE", data);
+		}
+		assertThat(canvas.current(meeting, user).lastAppliedSeq()).isZero();
+	}
+
+	@Test
 	void invalidLayersAndLinksLeaveNoEvents() {
 		for (String z : List.of("1.5", "\"1\"", "null", "1000001", "-1000001", "4294967296")) {
 			var data = json.createObjectNode();
