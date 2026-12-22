@@ -259,6 +259,27 @@ class MeetingEventTests {
 	}
 
 	@Test
+	void tableLayoutMustMatchGridAndUsesVersionProtection() {
+		var table = json.createObjectNode();
+		table.set("cells", json.readTree("[[\"안건\",\"담당\"],[\"배포\",\"현준\"]]"));
+		var created = edits.apply(meeting, user, new Edit("table", "ELEMENT_CREATE", null, "TABLE", table, null));
+		var wrong = json.createObjectNode();
+		wrong.set("columnWidths", json.readTree("[80]"));
+		assertThatThrownBy(() -> edits.apply(meeting, user, new Edit("wrong", "ELEMENT_UPDATE", created.el(), null, wrong, 0)))
+				.isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("INVALID_REQUEST"));
+
+		var tracks = json.createObjectNode();
+		tracks.set("columnWidths", json.readTree("[80,160]"));
+		tracks.set("rowHeights", json.readTree("[44,64]"));
+		var updated = edits.apply(meeting, user, new Edit("tracks", "ELEMENT_UPDATE", created.el(), null, tracks, 0));
+		assertThat(updated.payload().at("/data/columnWidths")).isEqualTo(tracks.get("columnWidths"));
+		assertThat(updated.payload().at("/before/data/rowHeights").size()).isZero();
+		assertThat(canvas.current(meeting, user).elements().getFirst().data().get("rowHeights")).isEqualTo(tracks.get("rowHeights"));
+		assertThatThrownBy(() -> edits.apply(meeting, user, new Edit("stale-tracks", "ELEMENT_UPDATE", created.el(), null, tracks, 0)))
+				.isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_VERSION_CONFLICT"));
+	}
+
+	@Test
 	void malformedTableCellsDoNotCreateCanvasEvents() {
 		for (String cells : List.of("[]", "[[]]", "[[\"안건\"],[\"안건\",\"담당\"]]", "[[null]]", "[[1]]")) {
 			var data = json.createObjectNode();
