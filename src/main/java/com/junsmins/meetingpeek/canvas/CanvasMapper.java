@@ -29,8 +29,11 @@ public interface CanvasMapper {
 			""", affectData = true)
 	int insert(int meetingId, String type, String data);
 
-	@Select("SELECT type FROM canvas_element WHERE meeting_id = #{meetingId} AND element_id = #{id}")
-	String type(int meetingId, int id);
+	@Select("""
+			SELECT element_id, type, data::text, version
+			FROM canvas_element WHERE meeting_id = #{meetingId} AND element_id = #{id}
+			""")
+	Row row(int meetingId, int id);
 
 	@Update("""
 			UPDATE canvas_element SET data = data || CAST(#{patch} AS jsonb),

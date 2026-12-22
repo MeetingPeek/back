@@ -48,9 +48,16 @@ public class CanvasEdits {
 			}
 			int id = edit.elementId();
 			if (delete) return requireChanged(mapper.delete(meetingId, id, requireBaseVersion(edit)));
-			String type = mapper.type(meetingId, id).toUpperCase(Locale.ROOT);
+			var before = mapper.row(meetingId, id);
+			String type = before.type().toUpperCase(Locale.ROOT);
 			var patch = validate("NOTE".equals(type) ? "MEMO" : type, edit.data(), false);
-			Integer baseVersion = patch.has("text") || patch.has("cells") ? requireBaseVersion(edit) : null;
+			boolean tableLayout = patch.has("cells") || patch.has("columnWidths") || patch.has("rowHeights");
+			Integer baseVersion = patch.has("text") || tableLayout ? requireBaseVersion(edit) : null;
+			if (baseVersion != null && before.version() != baseVersion) throw versionConflict();
+			if (tableLayout) {
+				var table = json.readValue(before.data(), ObjectNode.class).setAll(patch);
+				validateTableTracks(table);
+			}
 			return requireChanged(mapper.patch(meetingId, id, patch.toString(), baseVersion));
 		});
 	}
@@ -61,11 +68,13 @@ public class CanvasEdits {
 	}
 
 	private int requireChanged(int rows) {
-		if (rows == 0) {
-			throw new ApiException(HttpStatus.CONFLICT, "ERR_ELEMENT_VERSION_CONFLICT",
-					"다른 편집이 먼저 저장됐어요. 최신 상태를 확인해 주세요.");
-		}
+		if (rows == 0) throw versionConflict();
 		return rows;
+	}
+
+	private ApiException versionConflict() {
+		return new ApiException(HttpStatus.CONFLICT, "ERR_ELEMENT_VERSION_CONFLICT",
+				"다른 편집이 먼저 저장됐어요. 최신 상태를 확인해 주세요.");
 	}
 
 	// front/src/canvas/schema.js와 같은 기본값. 수정에는 요청한 필드만 포함한다.
@@ -81,6 +90,8 @@ public class CanvasEdits {
 			case "RECT", "ELLIPSE", "DIAMOND" -> defaults.put("fill", "white");
 			case "TABLE" -> {
 				defaults.put("width", 312).put("height", 132);
+				defaults.putArray("columnWidths");
+				defaults.putArray("rowHeights");
 				var grid = defaults.putArray("cells");
 				for (int i = 0; i < 3; i++) grid.addArray().add("").add("").add("");
 			}
@@ -104,6 +115,7 @@ public class CanvasEdits {
 				case "fontSize" -> finite(v) && v.asDouble() >= 12 && v.asDouble() <= 72;
 				case "text" -> v.isString() && v.asString().length() <= 10000 && !v.asString().contains("\0");
 				case "cells" -> cells(v);
+				case "columnWidths", "rowHeights" -> tracks(v);
 				case "textAlign" -> v.isString() && Set.of("left", "center", "right").contains(v.asString());
 				case "textColor", "fill" -> v.isString() && Set.of("yellow", "blue", "green", "pink", "white",
 						key.equals("fill") ? "none" : "ink").contains(v.asString());
@@ -113,7 +125,10 @@ public class CanvasEdits {
 			};
 			if (!valid) throw invalid();
 		}
-		if (create) defaults.setAll(data);
+		if (create) {
+			defaults.setAll(data);
+			if (type.equals("TABLE")) validateTableTracks(defaults);
+		}
 		return create ? defaults : data;
 	}
 
@@ -138,6 +153,21 @@ public class CanvasEdits {
 			}
 		}
 		return length <= TABLE_TEXT_LIMIT;
+	}
+
+	private static boolean tracks(JsonNode value) {
+		if (!value.isArray() || value.size() > TABLE_SIDE_LIMIT) return false;
+		for (var size : value) {
+			if (!finite(size) || size.asDouble() <= 0 || size.asDouble() > 1_000_000) return false;
+		}
+		return true;
+	}
+
+	private static void validateTableTracks(JsonNode table) {
+		var cells = table.get("cells");
+		int widths = table.path("columnWidths").size();
+		int heights = table.path("rowHeights").size();
+		if ((widths != 0 && widths != cells.get(0).size()) || (heights != 0 && heights != cells.size())) throw invalid();
 	}
 
 	private static boolean ratio(JsonNode value) {

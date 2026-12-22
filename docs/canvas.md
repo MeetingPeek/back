@@ -35,7 +35,7 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 | --- | --- | --- |
 | MEMO | memo | text, fontSize, textAlign, textColor, fill |
 | TEXT | text | text, fontSize, textAlign, textColor |
-| TABLE | table | cells |
+| TABLE | table | cells, columnWidths, rowHeights |
 | RECT | rect | fill |
 | ELLIPSE | ellipse | fill |
 | DIAMOND | diamond | fill (RECT, ELLIPSE와 같은 기본값 white) |
@@ -80,8 +80,9 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 
 - 생성 결과의 event.el이 실제 elementId다. 생성 확인 후 수정·삭제한다. 위치 등 본문 이외의 속성은 서버 순번이 늦은 값으로 덮고 나머지는 유지한다.
 - z만 바꾸거나 화살표의 startLink, endLink, points를 수정할 때는 baseVersion을 생략할 수 있다. 수정 한 건마다 version이 1 증가한다. 수정 이벤트의 payload.data에는 바뀐 값만, payload.before.data에는 수정 전 속성 전체가 남는다.
-- 메모·텍스트 본문과 표 셀을 수정할 때는 편집 기준 버전인 baseVersion이 필요하다. 삭제에는 삭제를 요청할 때 본 요소 버전이 필요하다. 버전이 달라졌으면 ERR_ELEMENT_VERSION_CONFLICT를 응답하며 변경과 이벤트를 저장하지 않는다.
+- 메모·텍스트 본문과 표 셀·행 높이·열 너비를 수정할 때는 편집 기준 버전인 baseVersion이 필요하다. 삭제에는 삭제를 요청할 때 본 요소 버전이 필요하다. 버전이 달라졌으면 ERR_ELEMENT_VERSION_CONFLICT를 응답하며 변경과 이벤트를 저장하지 않는다.
 - 표의 cells는 행마다 열 수가 같은 문자열 배열이다. 행과 열은 각각 1~10개, 셀은 200자, 전체는 8,000자까지 허용한다. 셀을 수정할 때는 cells 전체를 보낸다.
+- columnWidths와 rowHeights는 양수 배열이며 항목 수는 표의 열·행 수와 같다. 빠졌거나 빈 배열이면 균등하게 나눈다. 전체 표의 크기를 바꿔도 각 열과 행의 상대적인 크기는 유지된다.
 - 응답은 {meetingId, clientOperationId, event, error}다. 성공 시 event를 방송과 같은 sync.receive에 넣고 seq로 중복을 걸러낸다. 실패 시 error.code와 error.message를 확인한다. 삭제된 요소는 ERR_ELEMENT_DELETED다. STOMP에서는 HTTP 상태 대신 오류 코드를 쓴다.
 - clientOperationId는 영문·숫자·밑줄·하이픈 1~100자다. 같은 회의·사용자의 동일 요청 재시도는 기존 결과만 돌려준다. 같은 키로 내용을 바꾸면 ERR_OPERATION_REUSED다. 미확인 작업은 재연결 후 같은 키와 본문으로 다시 보낸다.
 
