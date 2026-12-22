@@ -43,6 +43,15 @@ class CatchUpTests {
 				exchange.getResponseBody().write(frames);
 			}
 		});
+		ai.createContext("/internal/ai/meeting-summary", exchange -> {
+			try (exchange) {
+				calls.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+				byte[] result = "{\"untilSeq\":2,\"decisions\":[]}".getBytes(StandardCharsets.UTF_8);
+				exchange.getResponseHeaders().set("Content-Type", "application/json");
+				exchange.sendResponseHeaders(200, result.length);
+				exchange.getResponseBody().write(result);
+			}
+		});
 		ai.start();
 		registry.add("meetingpeek.ai.server-url", () -> "http://127.0.0.1:" + ai.getAddress().getPort());
 	}
@@ -94,6 +103,27 @@ class CatchUpTests {
 	void advance(int seq) throws Exception {
 		mvc.perform(put(path + "/last-read").header("Authorization", auth)
 				.contentType("application/json").content("{\"seq\":" + seq + "}")).andExpect(status().isNoContent());
+	}
+
+	@Test
+	void meetingSummaryChecksMembershipAndUsesTheWholeMeeting() throws Exception {
+		var endpoint = path + "/summary";
+		mvc.perform(post(endpoint)).andExpect(status().isUnauthorized());
+		mvc.perform(post(endpoint).header("Authorization", "Bearer " + tokens.issue(other).accessToken()))
+				.andExpect(status().isForbidden());
+		mvc.perform(post(endpoint).header("Authorization", auth)).andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.untilSeq").value(0)).andExpect(jsonPath("$.tasks").isEmpty());
+		assertThat(calls).isEmpty();
+
+		events(meeting, user, 1, 2);
+		advance(2);
+		mvc.perform(post(endpoint).header("Authorization", auth)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.untilSeq").value(2));
+		var sent = json.readTree(calls.remove());
+		assertThat(sent.at("/events/0/seq").asInt()).isEqualTo(1);
+		assertThat(sent.at("/events/1/seq").asInt()).isEqualTo(2);
+		assertThat(sent.at("/members/" + user).asString()).isEqualTo("참여자");
 	}
 
 	@Test
