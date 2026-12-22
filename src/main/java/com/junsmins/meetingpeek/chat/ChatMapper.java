@@ -1,6 +1,7 @@
 package com.junsmins.meetingpeek.chat;
 
 import java.util.List;
+import java.time.OffsetDateTime;
 
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -53,10 +54,19 @@ public interface ChatMapper {
 	ChatMessage findMessage(@Param("roomId") int roomId, @Param("userId") int userId,
 			@Param("clientId") String clientId);
 
-	@Select("<script>" + ROOM_MESSAGES + """
+	record HistoryRow(int messageId, Integer senderId, String content, String clientMessageId,
+			OffsetDateTime createdAt, String peekCards) {
+		ChatMessage message() { return new ChatMessage(messageId, senderId, content, clientMessageId, createdAt); }
+	}
+
+	@Select("""
+			<script>
+			SELECT chat_id AS message_id, chatting_sender_id AS sender_id, content, client_message_id, created_at,
+			       peek_cards::text
+			FROM chatting_message WHERE chatting_room_id = #{roomId}
 			<if test="before != null"> AND chat_id &lt; #{before}</if>
 			ORDER BY chat_id DESC LIMIT #{limit}
 			</script>
 			""")
-	List<ChatMessage> history(@Param("roomId") int roomId, @Param("before") Long before, @Param("limit") int limit);
+	List<HistoryRow> history(@Param("roomId") int roomId, @Param("before") Long before, @Param("limit") int limit);
 }

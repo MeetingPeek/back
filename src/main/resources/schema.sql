@@ -88,6 +88,15 @@ CREATE TABLE IF NOT EXISTS chatting_message (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE chatting_message ADD COLUMN IF NOT EXISTS peek_cards JSONB;
+
+-- 질문 저장과 같은 트랜잭션에서 등록한다. 재시작해도 만료된 작업을 다시 처리할 수 있다.
+CREATE TABLE IF NOT EXISTS workspace_peek_question (
+    question_id INT PRIMARY KEY REFERENCES chatting_message(chat_id) ON DELETE CASCADE,
+    lease_token UUID,
+    lease_until TIMESTAMPTZ NOT NULL DEFAULT '-infinity'
+);
+
 -- 1:1 채팅 참여자별로 읽은 마지막 메시지 위치를 보관한다.
 CREATE TABLE IF NOT EXISTS direct_chat_read (
     chatting_room_id INT NOT NULL REFERENCES direct_chat (chatting_room_id) ON DELETE CASCADE,
