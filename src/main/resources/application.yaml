@@ -20,6 +20,11 @@ spring:
     password: ${POSTGRES_PASSWORD}
 
 meetingpeek:
+  ai:
+    server-url: ${AI_SERVER_URL:http://127.0.0.1:8000}
+    internal-token: ${AI_INTERNAL_TOKEN:}
+    connect-timeout: ${AI_CONNECT_TIMEOUT:PT2S}
+    response-timeout: ${AI_RESPONSE_TIMEOUT:PT20S}
   auth:
     access-token-ttl-seconds: ${AUTH_ACCESS_TOKEN_TTL_SECONDS:43200}
   chat:

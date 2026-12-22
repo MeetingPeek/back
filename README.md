@@ -31,6 +31,14 @@ Java 21과 Docker Compose가 필요합니다. 저장소를 클론한 뒤 루트 
 
    이미 실행 중인 PostgreSQL을 사용하려면 접근 가능한 데이터베이스와 계정을 준비하고 `.env`의 접속 정보를 맞춘 뒤 Gradle 명령만 실행합니다.
 
+## AI 서버 연결
+
+[MeetingPeek AI](https://github.com/MeetingPeek/ai)의 README에 따라 FastAPI를 실행합니다. Spring의 `AI_SERVER_URL` 기본값은 `http://127.0.0.1:8000`입니다. 배포할 때는 Spring이 접근할 수 있는 내부 주소를 지정하고, Spring의 `AI_INTERNAL_TOKEN`과 FastAPI의 `INTERNAL_API_TOKEN`에 같은 값을 설정합니다.
+
+Spring에서 `AiClient`를 주입받아 FastAPI의 기능별 경로를 전달합니다. 일반 요청에는 `postJson(path, body, responseType)`을, SSE 응답에는 `stream(path, body)`을 사용합니다. `stream`이 반환한 `SseEmitter`를 컨트롤러에서 반환하면 FastAPI의 이벤트를 프론트에 전달합니다.
+
+`AI_CONNECT_TIMEOUT`의 기본값은 2초, `AI_RESPONSE_TIMEOUT`의 기본값은 20초입니다. AI 서버 오류는 공통 JSON 형식의 `502` 또는 `504`로 반환합니다. SSE 전송이 시작된 뒤에는 같은 형식의 본문을 `error` 이벤트로 전달합니다.
+
 ## pgvector
 
 Compose는 PostgreSQL 18에 pgvector가 포함된 이미지를 사용합니다. 새 볼륨에서는 `docker/postgres/01-vector.sql`이 처음 시작할 때 앱 DB에 `vector` 확장을 활성화합니다.
