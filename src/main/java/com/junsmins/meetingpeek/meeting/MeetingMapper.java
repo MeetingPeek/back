@@ -15,10 +15,15 @@ public interface MeetingMapper {
 	String MEETINGS = """
 			SELECT m.meeting_id, m.chatting_room_id, m.title, m.creator_id,
 			       CASE WHEN u.status = 'WITHDRAWN' THEN '탈퇴한 사용자' ELSE u.nickname END AS creator_nickname,
-			       m.created_at, m.updated_at, c.meeting_id AS meeting_chat_id
+			       m.created_at, m.updated_at, c.meeting_id AS meeting_chat_id,
+			       (SELECT count(*)::int FROM event e
+			        WHERE e.meeting_id = m.meeting_id AND e.sequence_no > COALESCE(r.sequence_no, 0)
+			          AND e.user_id IS DISTINCT FROM #{userId}) AS unread_count
 			FROM meeting m
 			LEFT JOIN users u ON u.user_id = m.creator_id
 			LEFT JOIN meeting_chat c ON c.meeting_id = m.meeting_id
+			LEFT JOIN my_watching_history h ON h.meeting_id = m.meeting_id AND h.user_id = #{userId}
+			LEFT JOIN event r ON r.event_id = h.last_read_event_id AND r.meeting_id = m.meeting_id
 			WHERE m.chatting_room_id = #{roomId}
 			""";
 
@@ -42,10 +47,10 @@ public interface MeetingMapper {
 	Integer workspaceId(int meetingId);
 
 	@Select(MEETINGS + "ORDER BY m.updated_at DESC, m.meeting_id DESC")
-	List<Meeting> list(int roomId);
+	List<Meeting> list(int roomId, int userId);
 
 	@Select(MEETINGS + "AND m.meeting_id = #{meetingId}")
-	Meeting find(@Param("roomId") int roomId, @Param("meetingId") int meetingId);
+	Meeting find(int roomId, int meetingId, int userId);
 
 	@Update("""
 			UPDATE meeting SET title = #{title}, updated_at = statement_timestamp()
