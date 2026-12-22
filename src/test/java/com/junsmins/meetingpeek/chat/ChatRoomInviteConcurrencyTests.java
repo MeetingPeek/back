@@ -42,6 +42,9 @@ class ChatRoomInviteConcurrencyTests {
 			}
 			assertThat(service.members(roomId, creator)).hasSize(2);
 		} finally {
+			service.members(roomId, creator).stream()
+					.filter(member -> !member.owner())
+					.forEach(member -> service.leave(roomId, member.userId()));
 			service.delete(roomId, creator);
 			jdbc.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", creator, first, second);
 		}

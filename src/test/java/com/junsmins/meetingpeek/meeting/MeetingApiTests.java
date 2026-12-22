@@ -109,6 +109,8 @@ class MeetingApiTests {
 		assertRecords(firstId, 0);
 		assertRecords(secondId, 1);
 
+		mvc.perform(delete("/api/chatroom/{roomId}/member/me", roomId).header(HttpHeaders.AUTHORIZATION, author.header()))
+				.andExpect(status().isNoContent());
 		mvc.perform(delete("/api/chatroom/{roomId}", roomId).header(HttpHeaders.AUTHORIZATION, owner.header()))
 				.andExpect(status().isNoContent());
 		assertRecords(secondId, 0);

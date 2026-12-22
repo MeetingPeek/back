@@ -70,10 +70,24 @@ public class ChatRoomService {
 
 	@Transactional
 	public void leave(int roomId, int userId) {
+		leave(roomId, userId, null);
+	}
+
+	@Transactional
+	public void leave(int roomId, int userId, Integer successorId) {
 		ChatRoom room = lockRoom(roomId);
 		chat.requireMember(roomId, userId);
-		if (room.ownerId() == userId) {
-			throw new ApiException(HttpStatus.CONFLICT, "CHATROOM_OWNER_CANNOT_LEAVE", "방장을 위임한 뒤 나갈 수 있습니다.");
+		if (successorId != null) {
+			requireOwner(room, userId);
+			if (successorId == userId) {
+				throw new ApiException(HttpStatus.BAD_REQUEST, "CHATROOM_OWNER_TARGET_INVALID", "다른 멤버에게 방장을 위임해 주세요.");
+			}
+			changeOwner(roomId, userId, successorId);
+		} else if (room.ownerId() == userId) {
+			String message = rooms.countMembers(roomId) == 1
+					? "혼자 남은 방장은 워크스페이스를 삭제할 수 있습니다."
+					: "방장을 위임한 뒤 나갈 수 있습니다.";
+			throw new ApiException(HttpStatus.CONFLICT, "CHATROOM_OWNER_CANNOT_LEAVE", message);
 		}
 		List<ChatRoom.Member> members = rooms.listMembers(roomId);
 		rooms.deleteMember(roomId, userId);
@@ -84,21 +98,28 @@ public class ChatRoomService {
 	public ChatRoom transferOwner(int roomId, int userId, int newOwnerId) {
 		ChatRoom room = lockRoom(roomId);
 		requireOwner(room, userId);
+		changeOwner(roomId, userId, newOwnerId);
+		return rooms.findRoom(roomId);
+	}
+
+	private void changeOwner(int roomId, int userId, int newOwnerId) {
 		if (rooms.findMember(roomId, newOwnerId) == null) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "CHATROOM_OWNER_TARGET_INVALID", "방 안의 활성 멤버에게만 위임할 수 있습니다.");
 		}
 		if (userId == newOwnerId) {
-			return room;
+			return;
 		}
 		rooms.updateOwner(roomId, newOwnerId);
 		publish("OWNER_CHANGED", roomId, newOwnerId, rooms.listMembers(roomId));
-		return rooms.findRoom(roomId);
 	}
 
 	@Transactional
 	public void delete(int roomId, int userId) {
 		ChatRoom room = lockRoom(roomId);
 		requireOwner(room, userId);
+		if (rooms.countMembers(roomId) != 1) {
+			throw new ApiException(HttpStatus.CONFLICT, "CHATROOM_HAS_OTHER_MEMBERS", "방장만 남았을 때 워크스페이스를 삭제할 수 있습니다.");
+		}
 		List<ChatRoom.Member> members = rooms.listMembers(roomId);
 
 		meetings.deleteWithRecords(roomId, null);
