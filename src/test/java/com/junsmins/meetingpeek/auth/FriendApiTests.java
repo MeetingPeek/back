@@ -262,6 +262,9 @@ class FriendApiTests {
 					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CHATROOM_OWNER_TARGET_INVALID"));
 			mvc.perform(delete(leavePath).header("Authorization", b.header()).param("successorId", String.valueOf(a.id())))
 					.andExpect(status().isForbidden());
+			rooms.respondToInvite(rooms.invite(room, a.id()).inviteToken(), c.id(), ChatRoomService.InviteDecision.ACCEPT);
+			mvc.perform(delete(leavePath).header("Authorization", c.header())).andExpect(status().isNoContent());
+			assertThat(rooms.list(c.id())).isEmpty();
 			assertThat(rooms.members(room, a.id())).hasSize(2);
 
 			mvc.perform(delete(leavePath).header("Authorization", a.header()).param("successorId", String.valueOf(b.id())))
