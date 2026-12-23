@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
-class MeetingChatService {
+public class MeetingChatService {
 
 	private final MeetingChatMapper mapper;
 	private final MeetingEventLog log;
@@ -20,11 +20,26 @@ class MeetingChatService {
 		return log.chat(meetingId, userId, () -> saveOrFind(meetingId, userId, request));
 	}
 
+	public MeetingEvent sendAgent(int meetingId, int userId, int inviteId, ChatSendRequest request) {
+		return log.chat(meetingId, userId, () -> {
+			var previous = mapper.findAgent(inviteId, request.clientMessageId());
+			if (previous != null) return retry(previous, request);
+			if (mapper.limited(inviteId)) {
+				throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AGENT_RATE_LIMITED", "잠시 후 다시 전송해 주세요.");
+			}
+			return mapper.insertAgent(meetingId, userId, inviteId, request);
+		});
+	}
+
 	private int saveOrFind(int meetingId, int userId, ChatSendRequest request) {
 		var previous = mapper.find(meetingId, userId, request.clientMessageId());
 		if (previous == null) {
 			return mapper.insert(meetingId, userId, request);
 		}
+		return retry(previous, request);
+	}
+
+	private int retry(MeetingChatMapper.SavedMessage previous, ChatSendRequest request) {
 		if (!previous.content().equals(request.content())) {
 			throw new ApiException(HttpStatus.CONFLICT, "CHAT_CLIENT_MESSAGE_ID_CONFLICT",
 					"같은 전송 ID로 다른 내용을 보낼 수 없습니다.");

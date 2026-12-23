@@ -11,6 +11,7 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 interface MeetingEventMapper {
 	record Row(long seq, String type, Integer who, Integer el, String payload, OffsetDateTime at) {}
+	record NamedRow(long seq, String type, Integer who, Integer el, String payload, OffsetDateTime at, String nickname) {}
 	record Element(String type, String data, int version, boolean deleted) {}
 
 	@Select("SELECT chatting_room_id FROM meeting WHERE meeting_id = #{meetingId}")
@@ -64,15 +65,35 @@ interface MeetingEventMapper {
 			@Param("elementId") Integer elementId, @Param("messageId") Integer messageId, @Param("payload") String payload,
 			@Param("op") MeetingEventLog.Operation op);
 
-	String EVENTS = """
+	String EVENT_FIELDS = """
 			SELECT e.sequence_no, e.type, e.user_id, e.element_id,
 			       CASE WHEN e.type = 'CHAT'
 			            THEN jsonb_build_object('messageId', e.meeting_chat_id, 'content', c.content)
+			                 || CASE WHEN c.agent_invite_id IS NULL THEN '{}'::jsonb ELSE
+			                    jsonb_build_object('agent', jsonb_build_object(
+			                        'inviteId', a.invite_id, 'ownerUserId', a.owner_user_id,
+			                        'ownerNickname', CASE WHEN u.status = 'WITHDRAWN' THEN '탈퇴한 사용자' ELSE u.nickname END,
+			                        'serviceName', a.service_name,
+			                        'readOnly', a.read_only)) END
 			            ELSE e.payload END::text, e.created_at
+			""";
+	String EVENT_FROM = """
 			FROM event e LEFT JOIN meeting_chat_message c
 			  ON c.meeting_id = e.meeting_id AND c.meeting_chat_id = e.meeting_chat_id
+			LEFT JOIN meeting_agent_invite a ON a.invite_id = c.agent_invite_id
+			LEFT JOIN users u ON u.user_id = e.user_id
 			WHERE e.meeting_id = #{meetingId}
 			""";
+	String EVENTS = EVENT_FIELDS + EVENT_FROM;
+	String NAMED_EVENTS = EVENT_FIELDS + """
+			, coalesce(a.service_name, CASE WHEN u.status = 'ACTIVE' THEN nullif(trim(u.nickname), '') END, '참여자')
+			""" + EVENT_FROM;
+
+	@Select(NAMED_EVENTS + " AND e.type = 'CHAT' ORDER BY e.sequence_no DESC LIMIT 50")
+	List<NamedRow> recentChats(int meetingId);
+
+	@Select(NAMED_EVENTS + " AND e.sequence_no > #{after} ORDER BY e.sequence_no LIMIT #{limit}")
+	List<NamedRow> namedRange(int meetingId, long after, int limit);
 
 	@Select(EVENTS + "AND e.meeting_chat_id = #{messageId} AND e.type = 'CHAT'")
 	Row previousChat(@Param("meetingId") int meetingId, @Param("messageId") int messageId);
