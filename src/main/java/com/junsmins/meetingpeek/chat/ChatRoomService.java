@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.meeting.MeetingMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,6 +50,7 @@ public class ChatRoomService {
 	@Transactional
 	public ChatRoom create(int userId, String name) {
 		requireActiveUser(userId);
+		ContentModeration.requireAllowedText(name);
 		ChatRoom room = rooms.insertRoom(name.strip(), userId);
 		rooms.insertWorkspace(room.chatroomId());
 		rooms.insertMember(room.chatroomId(), userId);

@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import com.junsmins.meetingpeek.ai.AiClient;
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.event.WorkspacePeekRecords;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -55,6 +56,9 @@ class WorkspacePeekWorker {
 			JsonNode cards = result.path("cards");
 			if (text.isBlank() || text.length() > 4000 || !cards.isArray()) {
 				throw new IllegalStateException("Invalid workspace Peek response");
+			}
+			if (ContentModeration.containsBlockedText(text) || ContentModeration.containsBlockedText(cards.toString())) {
+				return new Answer("표시할 수 없는 표현이 포함된 답변이에요. 질문을 바꿔 다시 시도해 주세요.", empty);
 			}
 			return new Answer(text, cards);
 		} catch (RuntimeException failure) {

@@ -119,6 +119,11 @@ class MeetingApiTests {
 
 		mvc.perform(put(detail + "/minutes").header(HttpHeaders.AUTHORIZATION, member.header())
 				.contentType("application/json").content(content)).andExpect(status().isNoContent());
+		for (String blocked : new String[] {"씨 발", "f.u.c.k"}) {
+			mvc.perform(put(detail + "/minutes").header(HttpHeaders.AUTHORIZATION, member.header())
+					.contentType("application/json").content(json.createObjectNode().put("content", blocked).toString()))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CONTENT_NOT_ALLOWED"));
+		}
 		mvc.perform(get(meetings).header(HttpHeaders.AUTHORIZATION, owner.header()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].minutes").value("30초 회의록\n\n금요일에 배포하기로 했다."));

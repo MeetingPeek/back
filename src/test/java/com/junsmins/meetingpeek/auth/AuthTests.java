@@ -115,6 +115,19 @@ class AuthTests {
 	}
 
 	@Test
+	void signupRejectsReservedLoginIdAndNickname() throws Exception {
+		var session = callback("auth-test-sub", "/signup");
+		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json")
+				.content(FORM.replace("auth-test", "a.d.m.i.n-7")))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("LOGIN_ID_RESERVED"));
+		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json")
+				.content(FORM.replace("지호", "공식 운영자")))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("NICKNAME_RESERVED"));
+		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
 	void expiredTokenIsRejectedEvenWithinClockSkew() throws Exception {
 		signup();
 		int id = fixtures.userId();

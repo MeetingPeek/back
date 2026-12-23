@@ -122,6 +122,9 @@ class ChatLoginTests {
 			a.personal(sender, "chatroom-events");
 			b.personal(peer, "chatroom-events");
 			tab.personal(peer, "chatroom-events");
+			a.subscribe("errors", "/user/queue/errors");
+			a.send("/app/chatroom/" + room + "/chat", "F**K", "blocked-direct");
+			assertThat(a.next()).contains("CONTENT_NOT_ALLOWED");
 			var message = new ChatSendRequest("hello", "one");
 			int id = chats.send(room, sender, message).event().payload().messageId();
 			chats.send(room, sender, message);
@@ -484,6 +487,11 @@ class ChatLoginTests {
 				other.send("/app/meetings/" + otherMeeting + "/chat", "other meeting message");
 				assertThat(workspace.next()).contains(workspaceTopic, "workspace message");
 				assertThat(other.next()).contains(otherTopic, "other meeting message");
+
+				sender.send("/app/chatroom/" + room + "/chat", "야 동", "blocked-workspace");
+				assertThat(sender.next()).contains("CONTENT_NOT_ALLOWED");
+				sender.send(destination, "씨 발", "blocked-meeting");
+				assertThat(sender.next()).contains("CONTENT_NOT_ALLOWED");
 
 				sender.send(destination, "first", "request-1");
 				assertThat(sender.next()).contains(topic, "\"seq\":1", "\"type\":\"CHAT\"");

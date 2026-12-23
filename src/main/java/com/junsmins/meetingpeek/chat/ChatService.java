@@ -2,6 +2,7 @@ package com.junsmins.meetingpeek.chat;
 
 import java.util.List;
 
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -35,6 +36,10 @@ public class ChatService {
 			}
 		}
 		requireMember(roomId, userId);
+		if (ContentModeration.containsBlockedText(request.content())
+				&& mapper.findMessage(roomId, userId, request.clientMessageId()) == null) {
+			throw ContentModeration.blockedText();
+		}
 
 		ChatMessage inserted = mapper.insertMessage(roomId, userId, request);
 		if (inserted != null) {
