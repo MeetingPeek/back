@@ -8,7 +8,7 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     # 테스트가 서버를 띄울 때 DB에 접속하므로 CI 전용 PostgreSQL을 함께 띄웁니다.
     services:
       postgres:
@@ -40,3 +40,30 @@ jobs:
           java-version: 21
           cache: gradle
       - run: ./gradlew build --no-daemon
+      - name: Package production artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'MeetingPeek/back'
+        shell: bash
+        run: |
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          cp "${jars[0]}" "$RUNNER_TEMP/meetingpeek.jar"
+          tar -czf "$RUNNER_TEMP/meetingpeek.tar.gz" -C "$RUNNER_TEMP" meetingpeek.jar
+      - name: Deploy to Lightsail
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'MeetingPeek/back'
+        shell: bash
+        env:
+          LIGHTSAIL_DEPLOY_KEY: ${{ secrets.LIGHTSAIL_DEPLOY_KEY }}
+          LIGHTSAIL_KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/meetingpeek-key"
+          hosts="$RUNNER_TEMP/meetingpeek-known-hosts"
+          trap 'rm -f -- "$key" "$hosts"' EXIT
+          test -n "$LIGHTSAIL_DEPLOY_KEY"
+          test -n "$LIGHTSAIL_KNOWN_HOSTS"
+          printf '%s\n' "$LIGHTSAIL_DEPLOY_KEY" > "$key"
+          printf '%s\n' "$LIGHTSAIL_KNOWN_HOSTS" > "$hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" \
+            -i "$key" ubuntu@43.201.188.87 "$GITHUB_RUN_NUMBER" < "$RUNNER_TEMP/meetingpeek.tar.gz"
