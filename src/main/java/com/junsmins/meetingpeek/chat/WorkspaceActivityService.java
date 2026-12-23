@@ -4,11 +4,9 @@ import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.event.TransactionalEventListener;
 
 @Service
 @RequiredArgsConstructor
@@ -18,7 +16,6 @@ public class WorkspaceActivityService {
 
 	private final ChatRoomMapper rooms;
 	private final ApplicationEventPublisher events;
-	private final SimpMessagingTemplate messaging;
 
 	record Signal(int chatroomId, Long activityId, Long seenActivityId) {}
 	record Delivery(int userId, Signal signal) {}
@@ -39,10 +36,5 @@ public class WorkspaceActivityService {
 		}
 		events.publishEvent(new Delivery(userId, new Signal(roomId, null, seen)));
 		return new ReadResult(seen);
-	}
-
-	@TransactionalEventListener
-	public void send(Delivery delivery) {
-		messaging.convertAndSendToUser(Integer.toString(delivery.userId()), QUEUE, delivery.signal());
 	}
 }
