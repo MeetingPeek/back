@@ -131,6 +131,8 @@ class AgentParticipationTests {
 		var row = invite("API", true);
 		String path = base + "/" + row.get("inviteId").asInt() + "/switch-to-browser";
 		var browser = body(mvc.perform(post(path).header("Authorization", auth(owner))).andExpect(status().isOk()));
+		mvc.perform(get(base).header("Authorization", auth(owner)))
+				.andExpect(jsonPath("$.items[0].claimExpiresAt").value(browser.get("claimExpiresAt").asString()));
 		String token = browser.get("token").asString();
 		agent("join", row.get("token").asString()).andExpect(status().isUnauthorized());
 		agent("join", token).andExpect(status().isForbidden());
@@ -219,5 +221,8 @@ class AgentParticipationTests {
 		rooms.leave(room, owner);
 		mvc.perform(get("/api/agent/events").header("X-Agent-Token", token)).andExpect(status().isForbidden());
 		send(token, "7").andExpect(status().isForbidden());
+		db.update("UPDATE users SET status = 'WITHDRAWN', nickname = NULL WHERE user_id = ?", owner);
+		assertThat(log.history(meeting, host, 0, null, 1).items().getFirst().payload()
+				.path("agent").path("ownerNickname").asString()).isEqualTo("탈퇴한 사용자");
 	}
 }

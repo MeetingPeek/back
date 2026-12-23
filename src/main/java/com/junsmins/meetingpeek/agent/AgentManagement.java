@@ -36,7 +36,8 @@ class AgentManagement {
 			boolean readOnly, String rolePrompt, String status, OffsetDateTime expiresAt, OffsetDateTime claimExpiresAt,
 			String token, String guideUrl, String webUrl) {}
 	record Item(int inviteId, int ownerUserId, String ownerNickname, String serviceName, String mode,
-			boolean readOnly, String rolePrompt, String status, OffsetDateTime joinedAt, OffsetDateTime expiresAt) {}
+			boolean readOnly, String rolePrompt, String status, OffsetDateTime joinedAt, OffsetDateTime expiresAt,
+			OffsetDateTime claimExpiresAt) {}
 	record Items(List<Item> items) {}
 
 	@PostMapping
@@ -58,7 +59,7 @@ class AgentManagement {
 		member(meetingId, user);
 		return new Items(mapper.list(meetingId, user).stream().map(a -> new Item(a.inviteId(), a.ownerUserId(),
 				a.ownerNickname(), a.serviceName(), a.mode(), a.readOnly(), a.rolePrompt(), a.status(), a.joinedAt(),
-				a.expiresAt())).toList());
+				a.expiresAt(), a.claimExpiresAt())).toList());
 	}
 
 	@PostMapping("/{inviteId}/switch-to-browser")

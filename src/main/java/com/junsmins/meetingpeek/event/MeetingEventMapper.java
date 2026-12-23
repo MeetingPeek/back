@@ -72,7 +72,8 @@ interface MeetingEventMapper {
 			                 || CASE WHEN c.agent_invite_id IS NULL THEN '{}'::jsonb ELSE
 			                    jsonb_build_object('agent', jsonb_build_object(
 			                        'inviteId', a.invite_id, 'ownerUserId', a.owner_user_id,
-			                        'ownerNickname', u.nickname, 'serviceName', a.service_name,
+			                        'ownerNickname', CASE WHEN u.status = 'WITHDRAWN' THEN '탈퇴한 사용자' ELSE u.nickname END,
+			                        'serviceName', a.service_name,
 			                        'readOnly', a.read_only)) END
 			            ELSE e.payload END::text, e.created_at
 			""";
