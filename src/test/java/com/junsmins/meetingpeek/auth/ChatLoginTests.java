@@ -179,10 +179,11 @@ class ChatLoginTests {
 	}
 
 	@Test
-	void directMessageAndReadEventsReachOnlyTheRecipientAcrossTabs() throws Exception {
+	void directMessageUpdatesBothParticipantsAndReadEventsReachOnlyTheReader() throws Exception {
 		int sender = participant(), peer = participant();
 		friends.requestById(sender, peer);
 		friends.respond(peer, sender, true);
+		assertThat(directChats.list(sender)).isEmpty();
 		int room = directChats.open(sender, peer).chatroomId();
 		String token = "Bearer " + tokens.issue(peer).accessToken();
 		try (var client = HttpClient.newHttpClient();
@@ -198,6 +199,7 @@ class ChatLoginTests {
 			var message = new ChatSendRequest("hello", "one");
 			int id = chats.send(room, sender, message).event().payload().messageId();
 			chats.send(room, sender, message);
+			assertThat(a.next()).contains("DIRECT_MESSAGE_SENT", "\"messageId\":" + id);
 			for (var socket : java.util.List.of(b, tab)) {
 				assertThat(socket.next()).contains("DIRECT_MESSAGE_RECEIVED", "\"messageId\":" + id,
 						"\"senderUserId\":" + sender, "\"content\":\"hello\"", "\"at\":");
@@ -215,6 +217,33 @@ class ChatLoginTests {
 			db.update("DELETE FROM chatting_room WHERE chatting_room_id=?", room);
 			db.update("DELETE FROM friend WHERE requester_user_id=?", sender);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", sender, peer);
+		}
+	}
+
+	@Test
+	void workspaceActivityReordersRoomsAndReachesMembersOutsideTheRoomTopic() throws Exception {
+		int owner = participant(), member = participant();
+		int older = rooms.create(owner, "Older").chatroomId();
+		int newer = rooms.create(owner, "Newer").chatroomId();
+		try (var client = HttpClient.newHttpClient()) {
+			rooms.respondToInvite(rooms.invite(older, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
+			rooms.respondToInvite(rooms.invite(newer, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
+			assertThat(rooms.list(member)).extracting(room -> room.chatroomId()).containsExactly(newer, older);
+			try (var socket = new Socket(client, "Bearer " + tokens.issue(member).accessToken())) {
+				assertThat(socket.next()).startsWith("CONNECTED");
+				socket.personal(member, "chatroom-events");
+				var message = chats.send(older, owner, new ChatSendRequest("Update", "workspace-order")).event();
+				int messageId = message.payload().messageId();
+				assertThat(socket.next()).contains("WORKSPACE_MESSAGE_POSTED", "\"chatroomId\":" + older,
+						"\"messageId\":" + messageId);
+				var sorted = rooms.list(member);
+				assertThat(sorted).extracting(room -> room.chatroomId()).containsExactly(older, newer);
+				assertThat(sorted.getFirst().lastMessageId()).isEqualTo(messageId);
+			}
+		} finally {
+			deleteWorkspace(older, owner);
+			deleteWorkspace(newer, owner);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, member);
 		}
 	}
 

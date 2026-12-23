@@ -13,7 +13,12 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface ChatRoomMapper {
 
-	String ROOM_COLUMNS = "r.chatting_room_id, r.chatting_room_name, r.owner_id, r.created_at";
+	String ROOM_COLUMNS = "r.chatting_room_id, r.chatting_room_name, r.owner_id, r.created_at, last.chat_id AS last_message_id";
+	String LAST_ROOM_MESSAGE = """
+			 LEFT JOIN LATERAL (SELECT chat_id FROM chatting_message
+			                    WHERE chatting_room_id = r.chatting_room_id
+			                    ORDER BY chat_id DESC LIMIT 1) last ON true
+			""";
 	String MEMBERS = """
 			SELECT u.user_id, u.nickname, r.owner_id = u.user_id AS owner, wm.joined_at
 			FROM work_space_member wm
@@ -27,7 +32,7 @@ public interface ChatRoomMapper {
 
 	@Select(value = """
 			INSERT INTO chatting_room (chatting_room_name, owner_id) VALUES (#{name}, #{ownerId})
-			RETURNING chatting_room_id, chatting_room_name, owner_id, created_at
+			RETURNING chatting_room_id, chatting_room_name, owner_id, created_at, NULL::integer AS last_message_id
 			""", affectData = true)
 	ChatRoom insertRoom(@Param("name") String name, @Param("ownerId") int ownerId);
 
@@ -42,8 +47,9 @@ public interface ChatRoomMapper {
 
 	@Select("SELECT " + ROOM_COLUMNS + """
 			 FROM chatting_room r JOIN work_space_member wm ON wm.chatting_room_id = r.chatting_room_id
+			""" + LAST_ROOM_MESSAGE + """
 			WHERE wm.user_id = #{userId}
-			ORDER BY r.created_at DESC, r.chatting_room_id DESC
+			ORDER BY last.chat_id DESC NULLS LAST, r.created_at DESC, r.chatting_room_id DESC
 			""")
 	List<ChatRoom> listForUser(int userId);
 
@@ -58,8 +64,7 @@ public interface ChatRoomMapper {
 
 	@Select("SELECT " + ROOM_COLUMNS + """
 			 FROM chatting_room r JOIN work_space ws USING (chatting_room_id)
-			WHERE r.chatting_room_id = #{roomId}
-			""")
+			""" + LAST_ROOM_MESSAGE + "WHERE r.chatting_room_id = #{roomId}")
 	ChatRoom findRoom(int roomId);
 
 	@Select(MEMBERS + "ORDER BY owner DESC, wm.joined_at, u.user_id")
