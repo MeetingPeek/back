@@ -241,8 +241,8 @@ class ChatLoginTests {
 				assertThat(sorted.getFirst().lastMessageId()).isEqualTo(messageId);
 			}
 		} finally {
-			rooms.delete(older, owner);
-			rooms.delete(newer, owner);
+			deleteWorkspace(older, owner);
+			deleteWorkspace(newer, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, member);
 		}
 	}
