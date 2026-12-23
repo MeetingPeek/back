@@ -1,6 +1,9 @@
 package com.junsmins.meetingpeek.friend;
 
+import java.time.OffsetDateTime;
 import java.util.List;
+
+import com.junsmins.meetingpeek.chat.WorkspacePresence;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.AccessLevel;
@@ -14,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class FriendService {
 	private final FriendMapper mapper;
+	private final WorkspacePresence presence;
 	private final ApplicationEventPublisher events;
 
 	public record Request(int requesterUserId, int receiverUserId, String status) {}
@@ -69,8 +73,14 @@ public class FriendService {
 		return mapper.incoming(userId);
 	}
 
-	public List<FriendMapper.Member> friends(int userId) {
-		return mapper.friends(userId);
+	public record Friend(int userId, String loginId, String nickname, boolean online, OffsetDateTime lastSeenAt) {}
+
+	public List<Friend> friends(int userId) {
+		var connected = presence.onlineUserIds();
+		return mapper.friends(userId).stream().map(row -> {
+			boolean online = connected.contains(row.userId());
+			return new Friend(row.userId(), row.loginId(), row.nickname(), online, online ? null : row.lastSeenAt());
+		}).toList();
 	}
 
 	@Transactional

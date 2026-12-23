@@ -92,6 +92,52 @@ class AuthTests {
 	}
 
 	@Test
+	void nicknameIsValidatedAfterStrippingAndReturnedAsProfile() throws Exception {
+		String header = "Bearer " + signup();
+		String name = "가".repeat(100);
+		for (String invalid : new String[]{"   ", name + "나"}) {
+			mvc.perform(patch(BASE + "/me").header("Authorization", header).contentType("application/json")
+					.content(json.writeValueAsString(java.util.Map.of("nickname", invalid))))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		var updated = mvc.perform(patch(BASE + "/me").header("Authorization", header).contentType("application/json")
+				.content(json.writeValueAsString(java.util.Map.of("nickname", "  " + name + " "))))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value(name))
+				.andExpect(jsonPath("$.userId").value(fixtures.userId())).andExpect(jsonPath("$.loginId").value("auth-test"))
+				.andExpect(jsonPath("$.length()").value(3)).andReturn().getResponse();
+		mvc.perform(get(BASE + "/me").header("Authorization", header))
+				.andExpect(content().bytes(updated.getContentAsByteArray()));
+	}
+
+	@Test
+	void passwordChangeChecksCurrentPasswordAndPrintableAsciiLimits() throws Exception {
+		String header = "Bearer " + signup();
+		String path = BASE + "/me/password";
+		String old = "test-pass-1234";
+		for (String invalid : new String[]{"1234567", "a".repeat(73), "1234 678", "1234567한", "1234567\n"}) {
+			mvc.perform(patch(path).header("Authorization", header).contentType("application/json")
+					.content(json.writeValueAsString(new AuthController.ChangePassword(old, invalid))))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		mvc.perform(patch(path).header("Authorization", header).contentType("application/json")
+				.content(json.writeValueAsString(new AuthController.ChangePassword("wrong", "12345678"))))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CURRENT_PASSWORD"))
+				.andExpect(jsonPath("$.message").isString());
+		for (String next : new String[]{"!234567~", "a".repeat(72)}) {
+			mvc.perform(patch(path).header("Authorization", header).contentType("application/json")
+					.content(json.writeValueAsString(new AuthController.ChangePassword(old, next))))
+					.andExpect(status().isNoContent()).andExpect(content().string(""));
+			mvc.perform(post(BASE + "/login").contentType("application/json")
+					.content(json.writeValueAsString(new AuthController.Login("auth-test", old))))
+					.andExpect(status().isUnauthorized());
+			mvc.perform(post(BASE + "/login").contentType("application/json")
+					.content(json.writeValueAsString(new AuthController.Login("auth-test", next))))
+					.andExpect(status().isOk());
+			old = next;
+		}
+	}
+
+	@Test
 	void signupLoginLogoutAndWithdraw() throws Exception {
 		String token = signup();
 		var key = new SecretKeySpec(Base64.getDecoder().decode(KEY), "HmacSHA256");
