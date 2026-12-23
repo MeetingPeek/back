@@ -31,7 +31,7 @@ class ContentModerationTests {
 
 	@ParameterizedTest
 	@ValueSource(strings = {"class assessment", "Scunthorpe meeting", "assets and documents", "meet tomorrow",
-			"시발점부터 다시 보지 못했다", "회의록을 금요일에 저장합니다", "강아지 새끼"})
+			"시발점부터 다시 보지 못했다", "회의록을 금요일에 저장합니다", "강아지 새끼", "정액 요금", "화면이 꺼져 있어요"})
 	void acceptsBenignTextAndDoesNotMatchEmbeddedEnglishWords(String value) {
 		ContentModeration.requireAllowedText(value);
 	}
