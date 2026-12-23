@@ -21,7 +21,10 @@ public final class ContentModeration {
 
 	// English word boundaries keep ordinary substrings such as "assessment" and "document class" usable.
 	private static final String SEPARATOR = "[\\p{Zs}\\p{P}\\p{S}]{0,3}";
-	private static final String KOREAN_SEPARATOR = "[\\p{Zs}\\p{P}\\p{S}\\p{N}]{0,8}";
+	private static final String KOREAN_BREAK = "[\\p{Zs}\\p{P}\\p{S}\\p{N}]";
+	private static final String KOREAN_SEPARATOR = KOREAN_BREAK + "{0,8}";
+	private static final Pattern SPLIT_JAMO = Pattern.compile(
+			"(?<=[\\u1100-\\u11ff])" + KOREAN_BREAK + "{1,8}(?=[\\u1100-\\u11ff])");
 	private static final Pattern ENGLISH = Pattern.compile("(?<![a-z])(?:"
 			+ english("fuck", "fucked", "fucker", "fuckers", "fucking", "fucks", "motherfucker", "motherfucking",
 					"shit", "shits", "shitty", "bullshit", "dick", "dicks", "dickhead", "bitch", "bitches",
@@ -58,7 +61,9 @@ public final class ContentModeration {
 
 	public static boolean containsBlockedText(String value) {
 		String normalized = normalize(value);
-		return KOREAN.matcher(normalized).find() || ENGLISH.matcher(normalized).find();
+		// Recompose compatibility jamo when a separator was inserted between the initial and vowel.
+		String korean = Normalizer.normalize(SPLIT_JAMO.matcher(normalized).replaceAll(""), Normalizer.Form.NFKC);
+		return KOREAN.matcher(korean).find() || ENGLISH.matcher(normalized).find();
 	}
 
 	public static ApiException blockedText() {
