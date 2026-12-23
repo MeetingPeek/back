@@ -37,7 +37,7 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 	private static final Pattern ROOM_TOPIC = Pattern.compile("/topic/chatroom/([1-9][0-9]{0,9})(?:/presence)?");
 	private static final Pattern ROOM_SEND = Pattern.compile("/app/chatroom/([1-9][0-9]{0,9})/chat");
 	private static final Pattern MEETING_CHAT_TOPIC = Pattern.compile(
-			MeetingEventNotifications.TOPIC_PREFIX + "([1-9][0-9]{0,9})" + MeetingEventNotifications.TOPIC_SUFFIX);
+			MeetingEventNotifications.TOPIC_PREFIX + "([1-9][0-9]{0,9})(?:" + MeetingEventNotifications.TOPIC_SUFFIX + "|/agents)");
 	private static final Pattern MEETING_CHAT_SEND = Pattern.compile("/app" +
 			ChatSocketController.MEETING_CHAT_MAPPING.replace("{meetingId}", "([1-9][0-9]{0,9})"));
 	private static final Pattern MEETING_CANVAS_TOPIC = Pattern.compile("/topic/meeting/([1-9][0-9]{0,9})(?:/preview)?");

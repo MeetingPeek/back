@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 import com.junsmins.meetingpeek.ai.AiClient;
 import com.junsmins.meetingpeek.event.WorkspacePeekRecords;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -32,7 +33,6 @@ class WorkspacePeekWorker {
 	private final ObjectMapper json;
 	private final SimpMessagingTemplate messaging;
 
-	@Scheduled(fixedDelay = 500, scheduler = "workspacePeekScheduler")
 	public void handleNext() {
 		String lease = UUID.randomUUID().toString();
 		var question = questions.claim(lease);
@@ -68,7 +68,15 @@ class WorkspacePeekWorker {
 	@Configuration(proxyBeanMethods = false)
 	@EnableScheduling
 	@ConditionalOnProperty(name = "meetingpeek.workspace-peek.polling", matchIfMissing = true)
+	@RequiredArgsConstructor
 	static class Scheduler {
+		private final ObjectProvider<WorkspacePeekWorker> worker;
+
+		@Scheduled(fixedDelay = 500, scheduler = "workspacePeekScheduler")
+		public void poll() {
+			worker.getObject().handleNext();
+		}
+
 		@Bean
 		ThreadPoolTaskScheduler workspacePeekScheduler() {
 			var scheduler = new ThreadPoolTaskScheduler();

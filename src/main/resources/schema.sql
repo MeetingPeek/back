@@ -190,3 +190,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS event_chat_message_uq
     ON event (meeting_id, meeting_chat_id) WHERE type = 'CHAT';
 CREATE UNIQUE INDEX IF NOT EXISTS event_created_element_uq
     ON event (meeting_id, element_id) WHERE type = 'ELEMENT_CREATE';
+
+CREATE TABLE IF NOT EXISTS meeting_agent_invite (
+    invite_id          INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    meeting_id         INT NOT NULL REFERENCES meeting (meeting_id) ON DELETE CASCADE,
+    owner_user_id      INT NOT NULL REFERENCES users (user_id),
+    service_name       VARCHAR(40) NOT NULL,
+    mode               VARCHAR(20) NOT NULL CHECK (mode IN ('API', 'BROWSER')),
+    read_only          BOOLEAN NOT NULL DEFAULT FALSE,
+    role_prompt        VARCHAR(300) NOT NULL DEFAULT '',
+    token_hash         CHAR(64) NOT NULL UNIQUE,
+    session_token_hash CHAR(64) UNIQUE,
+    status             VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    claim_expires_at   TIMESTAMPTZ,
+    expires_at         TIMESTAMPTZ NOT NULL,
+    joined_at          TIMESTAMPTZ,
+    last_seen_at       TIMESTAMPTZ,
+    revoked_at         TIMESTAMPTZ,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- 초기 버전의 REVOKED 행과 제약도 기존 초대를 보존한 채 전환한다.
+ALTER TABLE meeting_agent_invite DROP CONSTRAINT IF EXISTS meeting_agent_invite_status_check;
+UPDATE meeting_agent_invite SET status = 'REMOVED' WHERE status = 'REVOKED';
+ALTER TABLE meeting_agent_invite ADD CONSTRAINT meeting_agent_invite_status_check
+    CHECK (status IN ('PENDING', 'CONNECTED', 'LEFT', 'REMOVED', 'EXPIRED'));
+CREATE INDEX IF NOT EXISTS meeting_agent_room_idx ON meeting_agent_invite (meeting_id, owner_user_id);
+CREATE INDEX IF NOT EXISTS meeting_agent_expiry_idx ON meeting_agent_invite (expires_at) WHERE status = 'CONNECTED';
+
+ALTER TABLE meeting_chat_message ADD COLUMN IF NOT EXISTS agent_invite_id INT
+    REFERENCES meeting_agent_invite (invite_id) ON DELETE SET NULL;
+-- 사람의 client_message_id 고유 인덱스와 독립적으로 초대별 재전송을 판별한다.
+ALTER TABLE meeting_chat_message ADD COLUMN IF NOT EXISTS agent_client_message_id VARCHAR(100);
+CREATE UNIQUE INDEX IF NOT EXISTS meeting_agent_message_uq
+    ON meeting_chat_message (agent_invite_id, agent_client_message_id) WHERE agent_invite_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS meeting_agent_rate_idx
+    ON meeting_chat_message (agent_invite_id, created_at) WHERE agent_invite_id IS NOT NULL;

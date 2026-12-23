@@ -388,6 +388,45 @@ class ChatLoginTests {
 	}
 
 	@Test
+	void agentPresenceRequiresMembershipAndPublishesOncePerTransition() throws Exception {
+		int host = createActiveUser(), guest = createActiveUser();
+		int room = rooms.create(host, "회의").chatroomId();
+		String bearer = "Bearer " + tokens.issue(host).accessToken();
+		try (var client = HttpClient.newHttpClient()) {
+			int meeting = meetings.create(room, host, "회의").meeting().meetingId();
+			String topic = "/topic/meetings/" + meeting + "/agents";
+			try (var stranger = new Socket(client, "Bearer " + tokens.issue(guest).accessToken())) {
+				assertThat(stranger.next()).startsWith("CONNECTED");
+				stranger.subscribe("agents", topic);
+				assertThat(stranger.next()).startsWith("ERROR").contains("FORBIDDEN");
+			}
+			try (var observer = new Socket(client, bearer)) {
+				assertThat(observer.next()).startsWith("CONNECTED");
+				observer.subscribe(topic);
+				String path = "/meetings/" + meeting + "/agents";
+				var list = request(path).header("Authorization", bearer).GET().build();
+				assertThat(client.send(list, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+				var create = request(path).header("Authorization", bearer).header("Content-Type", "application/json")
+						.POST(HttpRequest.BodyPublishers.ofString("""
+								{"serviceName":"뮤즈","mode":"API","readOnly":false}
+								""")).build();
+				var invite = json.readTree(client.send(create, HttpResponse.BodyHandlers.ofString()).body());
+				var join = request("/agent/join").header("X-Agent-Token", invite.get("token").asString())
+						.POST(HttpRequest.BodyPublishers.noBody()).build();
+				assertThat(client.send(join, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+				assertThat(observer.next()).contains(topic, "AGENT_JOINED", "뮤즈", "joinedAt").doesNotContain("mpa_", "rolePrompt");
+				assertThat(client.send(join, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+				var remove = request(path + "/" + invite.get("inviteId").asInt()).header("Authorization", bearer).DELETE().build();
+				assertThat(client.send(remove, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+				assertThat(observer.next()).contains(topic, "AGENT_LEFT", "\"status\":\"REMOVED\"", "\"reason\":\"REMOVED\"");
+			}
+		} finally {
+			rooms.delete(room, host);
+			db.update("DELETE FROM users WHERE user_id IN (?,?)", host, guest);
+		}
+	}
+
+	@Test
 	void meetingChatUsesOneEventPerClientIdAndStopsDeliveryWhenAMemberLeaves() throws Exception {
 		int owner = createActiveUser();
 		int member = createActiveUser();
