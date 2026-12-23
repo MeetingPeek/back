@@ -3,6 +3,13 @@ package com.junsmins.meetingpeek.auth;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.test.web.servlet.ResultActions;
 
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
@@ -42,6 +49,7 @@ class AuthTests {
 			{"loginId":"auth-test","nickname":"지호","password":"test-pass-1234"}
 			""";
 	@Autowired MockMvc mvc;
+	@Autowired JdbcTemplate db;
 	@Autowired Fixtures fixtures;
 
 	@Mapper
@@ -154,6 +162,98 @@ class AuthTests {
 		verify(google, never()).exchange(anyString());
 	}
 
+	private ResultActions login(String id, String password) throws Exception {
+		return mvc.perform(post(BASE + "/login").contentType("application/json")
+				.content(json.writeValueAsString(Map.of("loginId", id, "password", password))));
+	}
+
+	private ResultActions register(MockHttpSession session, String id, String password) throws Exception {
+		return mvc.perform(post(BASE + "/signup").session(session).contentType("application/json")
+				.content(json.writeValueAsString(Map.of("loginId", id, "password", password, "nickname", "한글"))));
+	}
+
+	@Test
+	void signupBoundaries() throws Exception {
+		var session = callback("auth-test-sub", "/signup");
+		for (String id : new String[]{"abc", "a".repeat(21), "a bc", "한글아이디", "abcd\u007f"}) {
+			register(session, id, "test-pass").andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		for (String pw : new String[]{"1234567", "a".repeat(73), "abcdefgh ", "abcdefgh한"}) {
+			register(session, "abcd", pw).andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		register(session, "Ab!~", "123456!~").andExpect(status().isCreated());
+		login("ab!~", "123456!~").andExpect(status().isOk());
+		var other = callback("second-sub", "/signup");
+		register(other, "AB!~", "123456!~").andExpect(status().isConflict());
+		register(other, "A".repeat(20), "b".repeat(72)).andExpect(status().isCreated());
+		login("A".repeat(20), "b".repeat(72)).andExpect(status().isOk());
+	}
+
+	@Test
+	void legacyCredentialsStillWork() throws Exception {
+		signup();
+		for (String id : new String[]{"옛계정", "t!7", "OldCase"}) {
+			db.update("UPDATE users SET login_id=?,password_hash=? WHERE user_id=?", id,
+					new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(id), fixtures.userId());
+			login(id, id).andExpect(status().isOk());
+		}
+		register(callback("another-sub", "/signup"), "oldcase", "test-pass").andExpect(status().isConflict());
+	}
+
+	private void nineFailures(String id) throws Exception {
+		for (int i = 0; i < 9; i++) {
+			login(id, "wrong").andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+		}
+	}
+
+	@Test
+	void onlySuccessfulExchangeUnlocksPasswordLogin() throws Exception {
+		String header = "Bearer " + signup();
+		nineFailures("auth-test");
+		login("auth-test", "test-pass-1234").andExpect(status().isOk());
+		nineFailures("auth-test");
+		login("AUTH-TEST", "wrong").andExpect(status().isTooManyRequests())
+				.andExpect(jsonPath("$.code").value("GOOGLE_LOGIN_REQUIRED"));
+		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isOk());
+		var session = callback("auth-test-sub", "/auth/callback");
+		login("auth-test", "test-pass-1234").andExpect(status().isTooManyRequests());
+		mvc.perform(post(BASE + "/login/google/exchange").session(session)).andExpect(status().isOk());
+		login("auth-test", "test-pass-1234").andExpect(status().isOk());
+	}
+
+	@Test
+	void unknownIdIsBlockedAndOldUnknownAttemptsExpire() throws Exception {
+		signup();
+		nineFailures("missing-test");
+		login("missing-test", "wrong").andExpect(status().isTooManyRequests())
+				.andExpect(jsonPath("$.code").value("GOOGLE_LOGIN_REQUIRED"));
+		login("auth-test", "wrong");
+		db.update("UPDATE login_attempt SET attempted_at=now()-interval '2 days' WHERE login_id IN ('auth-test','missing-test')");
+		login("cleanup-test", "wrong");
+		assertThat(db.queryForList("SELECT login_id FROM login_attempt WHERE login_id IN ('auth-test','missing-test')",
+				String.class)).containsExactly("auth-test");
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void simultaneousFailuresCommitAndStopAtTen() throws Exception {
+		String id = UUID.randomUUID().toString();
+		try (var pool = Executors.newFixedThreadPool(6)) {
+			var results = IntStream.range(0, 12).mapToObj(i -> pool.submit(() ->
+					login(id, "wrong").andReturn().getResponse().getStatus())).toList();
+			var codes = new java.util.ArrayList<Integer>();
+			for (var result : results) codes.add(result.get());
+			assertThat(codes).containsOnly(401, 429).filteredOn(code -> code == 401).hasSize(9);
+			assertThat(db.queryForObject("SELECT failures FROM login_attempt WHERE login_id=?", Integer.class, id))
+					.isEqualTo(10);
+		} finally {
+			db.update("DELETE FROM login_attempt WHERE login_id=?", id);
+		}
+	}
+
 	@Test
 	void failures() throws Exception {
 		mvc.perform(get(BASE + "/me").header("Authorization","Bearer bad")).andExpect(status().isUnauthorized());
@@ -165,7 +265,7 @@ class AuthTests {
 				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
 		signup();
 		var session = callback("another-sub", "/signup");
-		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM))
+		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM.replace("auth-test", "AUTH-TEST")))
 				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("LOGIN_ID_ALREADY_EXISTS"));
 	}
 }

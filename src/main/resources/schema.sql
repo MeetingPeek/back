@@ -15,6 +15,13 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen_at  TIMESTAMPTZ                             -- 마지막 접속 시각 (F-026)
 );
 
+CREATE TABLE IF NOT EXISTS login_attempt (
+    login_id VARCHAR(64) PRIMARY KEY,
+    failures INT NOT NULL DEFAULT 0 CHECK (failures BETWEEN 0 AND 10),
+    attempted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS login_attempt_time ON login_attempt (attempted_at);
+
 -- 로그아웃한 JWT의 식별자만 만료까지 차단합니다.
 CREATE TABLE IF NOT EXISTS revoked_access_token (
     token_id VARCHAR(64) PRIMARY KEY,

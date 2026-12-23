@@ -32,6 +32,9 @@ public interface UserMapper {
 	int activate(@Param("userId") int userId, @Param("loginId") String loginId,
 			@Param("passwordHash") String passwordHash, @Param("nickname") String nickname);
 
+	@Select("SELECT EXISTS (SELECT 1 FROM users WHERE lower(login_id COLLATE \"C\") = #{loginId})")
+	boolean loginIdTaken(String loginId);
+
 	@Select("SELECT user_id, password_hash FROM users WHERE login_id=#{loginId} AND status='ACTIVE'")
 	Optional<Login> findLogin(@Param("loginId") String loginId);
 

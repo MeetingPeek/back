@@ -34,7 +34,13 @@ Java 21과 PostgreSQL을 준비하고 back/.env에 .env.example의 설정을 반
 서버 설정 `meetingpeek.auth.access-token-ttl-seconds` 또는 환경 변수 `AUTH_ACCESS_TOKEN_TTL_SECONDS`에 양의 정수(초)를 지정합니다. 기본값은 12시간입니다.
 새로 발급하는 JWT의 `exp - iat`와 응답의 `expiresIn`에 같은 값을 적용합니다. 기존 토큰의 만료 시각은 그대로이며 로그아웃한 토큰은 `revoked_access_token`을 통해 즉시 차단합니다.
 
-아이디는 64자, 닉네임은 100자, BCrypt 비밀번호는 UTF-8 기준 72바이트까지입니다. 공백만 있는 값은 허용하지 않습니다.
+## 가입과 비밀번호 로그인
+
+- 신규 가입 시 아이디는 4~20자, 비밀번호는 8~72자입니다. 둘 다 공백을 제외한 출력 가능 ASCII 문자(`!`부터 `~`까지)만 허용합니다. 위반 시 400 `INVALID_REQUEST`입니다. 아이디는 소문자로 저장하며 대소문자만 다른 중복 가입도 거절합니다. 닉네임은 한글을 포함해 최대 100자이고 공백만 입력할 수 없습니다.
+- 로그인은 기존 한글 및 짧은 아이디와 비밀번호를 지원합니다. 아이디는 최대 64자이며 앞뒤 공백을 제거합니다. 신규 규격 아이디는 기존 대소문자가 정확히 일치하는 계정을 먼저 찾고 없으면 소문자로 조회합니다. 비밀번호는 변경 없이 BCrypt로 확인합니다(UTF-8 최대 72바이트).
+- 같은 아이디로 1~9회 연속 실패하면 401 `INVALID_CREDENTIALS`, 10번째부터는 맞는 비밀번호에도 429 `{"code":"GOOGLE_LOGIN_REQUIRED","message":"비밀번호를 여러 번 틀렸어요. 구글로 로그인해 본인 확인을 해 주세요."}`를 반환합니다. 기존 로그인 세션은 유지됩니다.
+- 비밀번호 로그인 성공 또는 해당 계정의 `POST /api/user/login/google/exchange` 성공 시 횟수를 초기화합니다. 차단된 회원은 구글 로그인 교환을 완료해야 합니다.
+- PostgreSQL `login_attempt`에 아이디별 횟수를 저장하고 행 잠금으로 동시 요청을 직렬화합니다. 미등록 아이디도 같은 응답을 받습니다. 마지막 시도 후 하루가 지난 미등록 기록은 로그인 요청마다 최대 100개씩 정리합니다. 신규 가입 시 해당 아이디의 이전 실패 기록을 삭제합니다. 기존 DB는 서버 재시작 시 테이블이 추가되며 초기화할 필요가 없습니다.
 
 실패는 `{"code":"...","message":"..."}` 형식입니다. 400 INVALID_REQUEST, 401 SIGNUP_SESSION_INVALID 또는 INVALID_CREDENTIALS 또는 UNAUTHORIZED, 409 LOGIN_ID_ALREADY_EXISTS 또는 WORKSPACE_OWNER, 503 GOOGLE_AUTH_UNAVAILABLE 또는 AUTH_UNAVAILABLE을 처리합니다. 가입 아이디가 중복되면 같은 세션에서 수정 후 다시 제출합니다.
 

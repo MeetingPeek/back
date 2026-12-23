@@ -1,6 +1,7 @@
 package com.junsmins.meetingpeek.auth;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.UUID;
 
 import com.junsmins.meetingpeek.common.error.ApiException;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 class AuthService {
 	private final UserMapper users;
 	private final AccessTokens tokens;
+	private final LoginAttempts attempts;
 	private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
 	private final String dummyHash = passwords.encode(UUID.randomUUID().toString());
 
@@ -26,23 +28,58 @@ class AuthService {
 
 	@Transactional
 	public AccessTokens.Token signup(int id, String loginId, String password, String nickname) {
-		if (password.getBytes(StandardCharsets.UTF_8).length > 72) throw invalid();
+		loginId = loginId.toLowerCase(Locale.ROOT);
+		if (users.loginIdTaken(loginId)) throw duplicateLoginId();
 		try {
-			int changed = users.activate(id, loginId.strip(), passwords.encode(password), nickname.strip());
+			int changed = users.activate(id, loginId, passwords.encode(password), nickname.strip());
 			if (changed != 1) throw invalidSession();
 		} catch (DuplicateKeyException conflict) {
-			throw new ApiException(HttpStatus.CONFLICT, "LOGIN_ID_ALREADY_EXISTS", "이미 사용 중인 아이디입니다.");
+			throw duplicateLoginId();
 		}
+		attempts.clear(loginId);
 		return tokens.issue(id);
 	}
 
-	AccessTokens.Token login(String loginId, String password) {
-		var row = users.findLogin(loginId.strip());
+	@Transactional
+	public AccessTokens.Token exchange(int id) {
+		var account = profile(id);
+		var token = tokens.issue(id);
+		attempts.clear(account.loginId());
+		return token;
+	}
+
+	// Commit failed attempts even when the HTTP response is 401 or 429.
+	@Transactional(noRollbackFor = LoginFailure.class)
+	public AccessTokens.Token login(String loginId, String password) {
+		String key = loginId.strip();
+		// Preserve exact legacy IDs before falling back to the new lowercase spelling.
+		if (key.matches("[!-~]{4,20}") && !key.equals(key.toLowerCase(Locale.ROOT))
+				&& users.findLogin(key).isEmpty()) {
+			key = key.toLowerCase(Locale.ROOT);
+		}
+		int failures = attempts.lock(key);
+		attempts.cleanUnknown();
+		if (failures >= 10) throw googleRequired();
+		var row = users.findLogin(key);
 		if (password.getBytes(StandardCharsets.UTF_8).length > 72
 				|| !passwords.matches(password, row.map(UserMapper.Login::passwordHash).orElse(dummyHash)) || row.isEmpty()) {
-			throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "아이디 또는 비밀번호를 확인해 주세요.");
+			if (attempts.fail(key) >= 10) throw googleRequired();
+			throw new LoginFailure(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "아이디 또는 비밀번호를 확인해 주세요.");
 		}
-		return tokens.issue(row.get().userId());
+		var token = tokens.issue(row.get().userId());
+		attempts.clear(key);
+		return token;
+	}
+
+	private static LoginFailure googleRequired() {
+		return new LoginFailure(HttpStatus.TOO_MANY_REQUESTS, "GOOGLE_LOGIN_REQUIRED",
+				"비밀번호를 여러 번 틀렸어요. 구글로 로그인해 본인 확인을 해 주세요.");
+	}
+
+	private static class LoginFailure extends ApiException {
+		LoginFailure(HttpStatus status, String code, String message) {
+			super(status, code, message);
+		}
 	}
 
 	UserMapper.Profile profile(int id) {
@@ -62,6 +99,10 @@ class AuthService {
 		users.deleteMemberships(id);
 		users.deletePendingInvites(id);
 		users.deleteWatchingHistory(id);
+	}
+
+	private static ApiException duplicateLoginId() {
+		return new ApiException(HttpStatus.CONFLICT, "LOGIN_ID_ALREADY_EXISTS", "이미 사용 중인 아이디입니다.");
 	}
 
 	static ApiException invalidSession() {

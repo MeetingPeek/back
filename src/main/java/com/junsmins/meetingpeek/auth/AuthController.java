@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -81,11 +82,12 @@ class AuthController {
 		synchronized (session) {
 			if (!(session.getAttribute("loginId") instanceof Integer id)) throw AccessTokens.unauthorized();
 			session.removeAttribute("loginId");
-			return token(200, tokens.issue(authService.profile(id).userId()));
+			return token(200, authService.exchange(id));
 		}
 	}
 
-	record Signup(@NotBlank @Size(max=64) String loginId, @NotBlank @Size(max=72) String password,
+	record Signup(@NotBlank @Pattern(regexp="[!-~]{4,20}") String loginId,
+			@NotBlank @Pattern(regexp="[!-~]{8,72}") String password,
 			@NotBlank @Size(max=100) String nickname) {}
 	record Login(@NotBlank @Size(max=64) String loginId, @NotBlank @Size(max=72) String password) {}
 
