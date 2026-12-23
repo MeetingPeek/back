@@ -35,6 +35,27 @@ public interface CanvasMapper {
 			""")
 	Row row(int meetingId, int id);
 
+	@Select("""
+			SELECT element_id, type, data::text, version
+			FROM canvas_element
+			WHERE meeting_id = #{meetingId} AND deleted_at IS NULL AND UPPER(type) = 'ARROW'
+			  AND (data #> '{startLink,elementId}' = to_jsonb(CAST(#{id} AS integer))
+			    OR data #> '{endLink,elementId}' = to_jsonb(CAST(#{id} AS integer)))
+			ORDER BY element_id
+			""")
+	List<Row> arrowsLinkedTo(int meetingId, int id);
+
+	@Select("""
+			SELECT EXISTS (
+			    SELECT 1 FROM event WHERE meeting_id = #{meetingId} AND element_id = #{id}
+			      AND type = 'ELEMENT_CREATE' AND user_id = #{userId}
+			) AND NOT EXISTS (
+			    SELECT 1 FROM event WHERE meeting_id = #{meetingId} AND element_id = #{id}
+			      AND type = 'ELEMENT_UPDATE' AND user_id IS DISTINCT FROM #{userId}
+			)
+			""")
+	boolean canUndoCreation(int meetingId, int id, int userId);
+
 	@Update("""
 			UPDATE canvas_element SET data = data || CAST(#{patch} AS jsonb),
 			       version = version + 1, updated_at = clock_timestamp()

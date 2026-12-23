@@ -315,6 +315,10 @@ class ChatLoginTests {
 				a.raw(send + "/element", create.replace("memo", "second"));
 				assertThat(a.next()).contains("\"seq\":4");
 				assertThat(b.frames.poll(500, TimeUnit.MILLISECONDS)).isNull();
+				a.raw(send + "/element", """
+						{"type":"ELEMENT_DELETE","clientOperationId":"undo-create","elementId":%d,"baseVersion":1,"undoCreate":true}
+						""".formatted(element));
+				assertThat(a.next()).contains("canvas-ack", "ELEMENT_DELETE", "\"seq\":5");
 			}
 		} finally {
 			deleteWorkspace(room, owner);

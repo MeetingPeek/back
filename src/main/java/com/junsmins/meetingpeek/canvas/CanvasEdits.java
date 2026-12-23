@@ -23,7 +23,13 @@ public class CanvasEdits {
 	private static final int TABLE_TEXT_LIMIT = 8000;
 
 	public record Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
-			@JsonInclude(JsonInclude.Include.NON_NULL) Integer baseVersion) {}
+			@JsonInclude(JsonInclude.Include.NON_NULL) Integer baseVersion,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean undoCreate) {
+		public Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
+				Integer baseVersion) {
+			this(clientOperationId, type, elementId, elementType, data, baseVersion, null);
+		}
+	}
 
 	private final CanvasMapper mapper;
 	private final MeetingEventLog log;
@@ -34,6 +40,7 @@ public class CanvasEdits {
 		boolean create = "ELEMENT_CREATE".equals(edit.type());
 		boolean delete = "ELEMENT_DELETE".equals(edit.type());
 		if (!create && !delete && !"ELEMENT_UPDATE".equals(edit.type())) throw invalid();
+		if (Boolean.TRUE.equals(edit.undoCreate()) && !delete) throw invalid();
 		if (create) {
 			if (edit.elementId() != null || edit.elementType() == null || edit.baseVersion() != null) throw invalid();
 		} else if (edit.elementId() == null || edit.elementId() < 1 || edit.elementType() != null) {
@@ -47,7 +54,7 @@ public class CanvasEdits {
 				return mapper.insert(meetingId, edit.elementType(), data.toString());
 			}
 			int id = edit.elementId();
-			if (delete) return requireChanged(mapper.delete(meetingId, id, requireBaseVersion(edit)));
+			if (delete) return delete(meetingId, userId, id, edit);
 			var before = mapper.row(meetingId, id);
 			String type = before.type().toUpperCase(Locale.ROOT);
 			var patch = validate("NOTE".equals(type) ? "MEMO" : type, edit.data(), false);
@@ -60,6 +67,56 @@ public class CanvasEdits {
 			}
 			return requireChanged(mapper.patch(meetingId, id, patch.toString(), baseVersion));
 		});
+	}
+
+	private int delete(int meetingId, int userId, int id, Edit edit) {
+		int baseVersion = requireBaseVersion(edit);
+		if (Boolean.TRUE.equals(edit.undoCreate()) && !mapper.canUndoCreation(meetingId, id, userId)) {
+			throw new ApiException(HttpStatus.CONFLICT, "ERR_ELEMENT_CREATION_CHANGED",
+					"다른 참여자의 작업이 있는 요소는 만들기를 되돌릴 수 없어요.");
+		}
+
+		var target = json.readValue(mapper.row(meetingId, id).data(), ObjectNode.class);
+		int deleted = requireChanged(mapper.delete(meetingId, id, baseVersion));
+		// 요청의 회의 잠금과 트랜잭션 안에서 연결 변경도 이벤트로 기록한다.
+		for (var row : mapper.arrowsLinkedTo(meetingId, id)) {
+			var arrow = json.readValue(row.data(), ObjectNode.class);
+			var patch = detachedArrow(arrow, target, id);
+			log.changeElement(meetingId, userId, row.elementId(),
+					() -> requireChanged(mapper.patch(meetingId, row.elementId(), patch.toString(), row.version())));
+		}
+		return deleted;
+	}
+
+	private ObjectNode detachedArrow(ObjectNode arrow, ObjectNode target, int id) {
+		var patch = json.createObjectNode();
+		var points = arrow.path("points");
+		double[][] ends = new double[2][2];
+		String[] linkKeys = {"startLink", "endLink"};
+		for (int i = 0; i < linkKeys.length; i++) {
+			String key = linkKeys[i];
+			var link = arrow.path(key);
+			if (link.path("elementId").asInt() == id) {
+				patch.putNull(key);
+				ends[i][0] = anchor(target, link, "x", "width");
+				ends[i][1] = anchor(target, link, "y", "height");
+			} else {
+				ends[i][0] = arrow.path("x").asDouble() + points.path(i).path(0).asDouble();
+				ends[i][1] = arrow.path("y").asDouble() + points.path(i).path(1).asDouble();
+			}
+		}
+		double x = Math.min(ends[0][0], ends[1][0]);
+		double y = Math.min(ends[0][1], ends[1][1]);
+		patch.put("x", x).put("y", y);
+		patch.put("width", Math.abs(ends[0][0] - ends[1][0]));
+		patch.put("height", Math.abs(ends[0][1] - ends[1][1]));
+		var relative = patch.putArray("points");
+		for (var end : ends) relative.addArray().add(end[0] - x).add(end[1] - y);
+		return patch;
+	}
+
+	private double anchor(ObjectNode target, JsonNode link, String axis, String length) {
+		return Math.round((target.path(axis).asDouble() + target.path(length).asDouble() * link.path(axis).asDouble()) * 10) / 10.0;
 	}
 
 	private int requireBaseVersion(Edit edit) {
