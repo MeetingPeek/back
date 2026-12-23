@@ -6,6 +6,7 @@ import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -32,7 +33,8 @@ public interface ChatRoomMapper {
 
 	@Select(value = """
 			INSERT INTO chatting_room (chatting_room_name, owner_id) VALUES (#{name}, #{ownerId})
-			RETURNING chatting_room_id, chatting_room_name, owner_id, created_at, NULL::integer AS last_message_id
+			RETURNING chatting_room_id, chatting_room_name, owner_id, created_at, NULL::integer AS last_message_id,
+			          0::bigint AS activity_id, 0::bigint AS seen_activity_id
 			""", affectData = true)
 	ChatRoom insertRoom(@Param("name") String name, @Param("ownerId") int ownerId);
 
@@ -45,13 +47,38 @@ public interface ChatRoomMapper {
 			""")
 	void insertMember(@Param("roomId") int roomId, @Param("userId") int userId);
 
-	@Select("SELECT " + ROOM_COLUMNS + """
+	@Select("SELECT " + ROOM_COLUMNS + ", wm.activity_id, wm.seen_activity_id" + """
 			 FROM chatting_room r JOIN work_space_member wm ON wm.chatting_room_id = r.chatting_room_id
 			""" + LAST_ROOM_MESSAGE + """
 			WHERE wm.user_id = #{userId}
 			ORDER BY last.chat_id DESC NULLS LAST, r.created_at DESC, r.chatting_room_id DESC
 			""")
 	List<ChatRoom> listForUser(int userId);
+
+	record ActivityRecipient(int userId, long activityId) {}
+
+	@Select(value = """
+			WITH revision AS (SELECT nextval('workspace_activity_seq') AS id)
+			UPDATE work_space_member wm
+			   SET activity_id = GREATEST(wm.activity_id, revision.id)
+			  FROM revision, users u
+			 WHERE wm.chatting_room_id = #{roomId}
+			   AND wm.user_id = u.user_id AND u.status = 'ACTIVE'
+			   AND wm.user_id IS DISTINCT FROM #{actorId,jdbcType=INTEGER}
+			RETURNING wm.user_id, wm.activity_id
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	List<ActivityRecipient> recordActivity(@Param("roomId") int roomId, @Param("actorId") Integer actorId);
+
+	@Select(value = """
+			UPDATE work_space_member wm
+			   SET seen_activity_id = GREATEST(wm.seen_activity_id, LEAST(wm.activity_id, #{activityId}))
+			 WHERE wm.chatting_room_id = #{roomId} AND wm.user_id = #{userId}
+			   AND EXISTS (SELECT 1 FROM users WHERE user_id = #{userId} AND status = 'ACTIVE')
+			RETURNING wm.seen_activity_id
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	Long readActivity(@Param("roomId") int roomId, @Param("userId") int userId, @Param("activityId") long activityId);
 
 	@Select("SELECT chatting_room_id FROM work_space WHERE chatting_room_id = #{roomId} FOR UPDATE")
 	Integer lockWorkspace(int roomId);
@@ -62,7 +89,7 @@ public interface ChatRoomMapper {
 			""")
 	Integer findWorkspaceOwner(int roomId);
 
-	@Select("SELECT " + ROOM_COLUMNS + """
+	@Select("SELECT " + ROOM_COLUMNS + ", 0::bigint AS activity_id, 0::bigint AS seen_activity_id" + """
 			 FROM chatting_room r JOIN work_space ws USING (chatting_room_id)
 			""" + LAST_ROOM_MESSAGE + "WHERE r.chatting_room_id = #{roomId}")
 	ChatRoom findRoom(int roomId);

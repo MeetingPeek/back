@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.function.IntSupplier;
 
 import com.junsmins.meetingpeek.chat.ChatService;
+import com.junsmins.meetingpeek.chat.WorkspaceActivityService;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class MeetingEventLog {
 	private final ChatService chat;
 	private final ObjectMapper json;
 	private final ApplicationEventPublisher publisher;
+	private final WorkspaceActivityService activity;
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Page history(int meetingId, int userId, long after, Long until, int limit) {
@@ -50,12 +52,14 @@ public class MeetingEventLog {
 	// 저장 콜백은 같은 트랜잭션에서 실행하고, 재전송이면 기존 메시지 ID를 돌려준다.
 	@Transactional
 	public MeetingEvent chat(int meetingId, int userId, IntSupplier saveMessage) {
-		lock(meetingId, userId);
+		int roomId = lock(meetingId, userId);
 		int messageId = saveMessage.getAsInt();
 		if (mapper.ownMessage(meetingId, messageId, userId) == null) throw invalid();
 		var previous = mapper.previousChat(meetingId, messageId);
 		if (previous != null) return event(previous);
-		return append(meetingId, userId, "CHAT", null, messageId, null, null);
+		var saved = append(meetingId, userId, "CHAT", null, messageId, null, null);
+		activity.changed(roomId, userId);
+		return saved;
 	}
 
 	@Transactional
@@ -66,7 +70,7 @@ public class MeetingEventLog {
 	// 회의 잠금 뒤 중복을 먼저 판별해야 삭제 재시도도 원래 성공 응답을 받는다.
 	@Transactional
 	public MeetingEvent writeElement(int meetingId, int userId, Operation op, Integer elementId, IntSupplier save) {
-		lock(meetingId, userId);
+		int roomId = lock(meetingId, userId);
 		if (op != null) {
 			Long seq = mapper.previousOperation(meetingId, userId, op);
 			if (seq != null) {
@@ -74,8 +78,10 @@ public class MeetingEventLog {
 				return event(mapper.range(meetingId, seq - 1, seq, 1).getFirst());
 			}
 		}
-		return elementId == null ? create(meetingId, userId, save.getAsInt(), op)
+		var saved = elementId == null ? create(meetingId, userId, save.getAsInt(), op)
 				: change(meetingId, userId, elementId, save::getAsInt, op);
+		activity.changed(roomId, userId);
+		return saved;
 	}
 
 	private MeetingEvent create(int meetingId, int userId, int id, Operation op) {
@@ -151,9 +157,11 @@ public class MeetingEventLog {
 		return mapper.activeMember(meetingId, userId);
 	}
 
-	private void lock(int meetingId, int userId) {
-		requireWorkspaceMember(mapper.lockWorkspace(meetingId), userId);
+	private int lock(int meetingId, int userId) {
+		Integer roomId = mapper.lockWorkspace(meetingId);
+		requireWorkspaceMember(roomId, userId);
 		if (mapper.lockMeeting(meetingId) == null) throw notFound();
+		return roomId;
 	}
 
 	private void requireWorkspaceMember(Integer roomId, int userId) {

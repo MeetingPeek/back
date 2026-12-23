@@ -21,6 +21,7 @@ public class ChatService {
 	private final ApplicationEventPublisher events;
 	private final PeekQuestionMapper peek;
 	private final ObjectMapper json;
+	private final WorkspaceActivityService activity;
 
 	@Transactional
 	public SendResult send(int roomId, int userId, ChatSendRequest request) {
@@ -46,6 +47,7 @@ public class ChatService {
 			if (friendId != null) {
 				events.publishEvent(new ChatRoomNotifications.DirectDelivery(friendId, roomId, inserted));
 			} else {
+				activity.changed(roomId, userId);
 				events.publishEvent(new ChatRoomNotifications.WorkspaceDelivery(roomId, inserted.messageId(),
 						rooms.listMembers(roomId).stream().map(ChatRoom.Member::userId).toList()));
 				if (WorkspacePeekWorker.MENTION.matcher(request.content()).find()) {

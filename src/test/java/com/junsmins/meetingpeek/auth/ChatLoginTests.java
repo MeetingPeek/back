@@ -229,9 +229,12 @@ class ChatLoginTests {
 			rooms.respondToInvite(rooms.invite(older, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
 			rooms.respondToInvite(rooms.invite(newer, owner).inviteToken(), member, ChatRoomService.InviteDecision.ACCEPT);
 			assertThat(rooms.list(member)).extracting(room -> room.chatroomId()).containsExactly(newer, older);
-			try (var socket = new Socket(client, "Bearer " + tokens.issue(member).accessToken())) {
+			String memberToken = "Bearer " + tokens.issue(member).accessToken();
+			try (var socket = new Socket(client, memberToken); var activitySocket = new Socket(client, memberToken)) {
 				assertThat(socket.next()).startsWith("CONNECTED");
+				assertThat(activitySocket.next()).startsWith("CONNECTED");
 				socket.personal(member, "chatroom-events");
+				activitySocket.personal(member, "workspace-activity");
 				var message = chats.send(older, owner, new ChatSendRequest("Update", "workspace-order")).event();
 				int messageId = message.payload().messageId();
 				assertThat(socket.next()).contains("WORKSPACE_MESSAGE_POSTED", "\"chatroomId\":" + older,
@@ -239,6 +242,20 @@ class ChatLoginTests {
 				var sorted = rooms.list(member);
 				assertThat(sorted).extracting(room -> room.chatroomId()).containsExactly(older, newer);
 				assertThat(sorted.getFirst().lastMessageId()).isEqualTo(messageId);
+				long revision = sorted.getFirst().activityId();
+				assertThat(revision).isGreaterThan(sorted.getFirst().seenActivityId());
+				assertThat(activitySocket.next()).contains("\"chatroomId\":" + older, "\"activityId\":" + revision);
+				chats.send(older, owner, new ChatSendRequest("Another update", "workspace-order-next"));
+				var updated = rooms.list(member).getFirst();
+				assertThat(updated.activityId()).isGreaterThan(revision);
+				assertThat(activitySocket.next()).contains("\"activityId\":" + updated.activityId());
+				var read = request("/chatroom/" + older + "/activity/read").header("Authorization", memberToken)
+						.header("Content-Type", "application/json")
+						.POST(HttpRequest.BodyPublishers.ofString("{\"activityId\":" + revision + "}")).build();
+				assertThat(client.send(read, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+				assertThat(activitySocket.next()).contains("\"seenActivityId\":" + revision);
+				var afterRead = rooms.list(member).getFirst();
+				assertThat(afterRead.seenActivityId()).isEqualTo(revision).isLessThan(afterRead.activityId());
 			}
 		} finally {
 			deleteWorkspace(older, owner);

@@ -6,6 +6,7 @@ import java.util.Objects;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.junsmins.meetingpeek.chat.ChatRoomMapper;
 import com.junsmins.meetingpeek.chat.ChatService;
+import com.junsmins.meetingpeek.chat.WorkspaceActivityService;
 import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +24,7 @@ public class MeetingService {
 	private final ChatRoomMapper rooms;
 	private final ChatService chat;
 	private final ApplicationEventPublisher events;
+	private final WorkspaceActivityService activity;
 
 	public record Deleted(int roomId, int meetingId) {}
 
@@ -34,6 +36,7 @@ public class MeetingService {
 		ContentModeration.requireAllowedText(title);
 		int meetingId = meetings.insert(roomId, title.strip(), userId);
 		meetings.insertChat(meetingId);
+		activity.changed(roomId, userId);
 		// 캔버스는 회의의 요소로 구성된다. 생성 직후에는 요소와 이벤트가 없다.
 		return new CreatedMeeting(meetings.find(roomId, meetingId, userId), new InitialCanvas(List.of(), 0));
 	}
@@ -53,11 +56,14 @@ public class MeetingService {
 	@Transactional
 	public Meeting rename(int roomId, int meetingId, int userId, String title) {
 		lockWorkspace(roomId);
-		requireCanManageMeeting(roomId, meetingId, userId);
-		ContentModeration.requireAllowedText(title);
-		if (meetings.updateTitle(roomId, meetingId, title.strip()) == 0) {
+		Meeting current = requireCanManageMeeting(roomId, meetingId, userId);
+		String normalizedTitle = title.strip();
+		if (normalizedTitle.equals(current.title())) return current;
+		ContentModeration.requireAllowedText(normalizedTitle);
+		if (meetings.updateTitle(roomId, meetingId, normalizedTitle) == 0) {
 			throw meetingNotFound();
 		}
+		activity.changed(roomId, userId);
 		return meetings.find(roomId, meetingId, userId);
 	}
 
@@ -65,10 +71,13 @@ public class MeetingService {
 	public void saveMinutes(int roomId, int meetingId, int userId, String minutes) {
 		lockWorkspace(roomId);
 		requireWorkspaceMember(roomId, userId);
-		ContentModeration.requireAllowedText(minutes);
-		if (meetings.saveMinutes(roomId, meetingId, minutes.strip()) == 0) {
+		String normalizedMinutes = minutes.strip();
+		if (normalizedMinutes.equals(requireMeeting(roomId, meetingId, userId).minutes())) return;
+		ContentModeration.requireAllowedText(normalizedMinutes);
+		if (meetings.saveMinutes(roomId, meetingId, normalizedMinutes) == 0) {
 			throw meetingNotFound();
 		}
+		activity.changed(roomId, userId);
 	}
 
 	@Transactional
@@ -78,6 +87,7 @@ public class MeetingService {
 		if (meetings.deleteWithRecords(roomId, meetingId) == 0) {
 			throw meetingNotFound();
 		}
+		activity.changed(roomId, userId);
 		events.publishEvent(new Deleted(roomId, meetingId));
 	}
 
@@ -99,12 +109,13 @@ public class MeetingService {
 		return ownerId;
 	}
 
-	private void requireCanManageMeeting(int roomId, int meetingId, int userId) {
+	private Meeting requireCanManageMeeting(int roomId, int meetingId, int userId) {
 		int ownerId = requireWorkspaceMember(roomId, userId);
 		Meeting meeting = requireMeeting(roomId, meetingId, userId);
 		if (ownerId != userId && !Objects.equals(meeting.creatorId(), userId)) {
 			throw new ApiException(HttpStatus.FORBIDDEN, "MEETING_NOT_OWNER", "워크스페이스 방장 또는 회의 작성자만 변경할 수 있습니다.");
 		}
+		return meeting;
 	}
 
 	private Meeting requireMeeting(int roomId, int meetingId, int userId) {

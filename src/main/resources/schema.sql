@@ -62,6 +62,10 @@ CREATE TABLE IF NOT EXISTS work_space_member (
     PRIMARY KEY (chatting_room_id, user_id)
 );
 
+CREATE SEQUENCE IF NOT EXISTS workspace_activity_seq;
+ALTER TABLE work_space_member ADD COLUMN IF NOT EXISTS activity_id BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE work_space_member ADD COLUMN IF NOT EXISTS seen_activity_id BIGINT NOT NULL DEFAULT 0;
+
 -- 워크스페이스 초대 (친구 초대와 링크 초대)
 CREATE TABLE IF NOT EXISTS chatting_room_invitation (
     invitation_id     INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
