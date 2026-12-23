@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -56,6 +57,14 @@ public class MeetingController {
 		return meetings.rename(chatroomId, meetingId, tokens.userId(authorization), request.title());
 	}
 
+	@PutMapping("/{meetingId}/minutes")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void saveMinutes(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId, @PathVariable @Positive int meetingId,
+			@Valid @RequestBody MeetingMinutes request) {
+		meetings.saveMinutes(chatroomId, meetingId, tokens.userId(authorization), request.content());
+	}
+
 	@DeleteMapping("/{meetingId}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void delete(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
@@ -64,5 +73,8 @@ public class MeetingController {
 	}
 
 	public record MeetingTitle(@NotBlank @Size(max = 150) String title) {
+	}
+
+	public record MeetingMinutes(@NotBlank @Size(max = 20_000) String content) {
 	}
 }

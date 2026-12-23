@@ -59,6 +59,15 @@ public class MeetingService {
 	}
 
 	@Transactional
+	public void saveMinutes(int roomId, int meetingId, int userId, String minutes) {
+		lockWorkspace(roomId);
+		requireWorkspaceMember(roomId, userId);
+		if (meetings.saveMinutes(roomId, meetingId, minutes.strip()) == 0) {
+			throw meetingNotFound();
+		}
+	}
+
+	@Transactional
 	public void delete(int roomId, int meetingId, int userId) {
 		lockWorkspace(roomId);
 		requireCanManageMeeting(roomId, meetingId, userId);

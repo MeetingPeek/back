@@ -18,7 +18,8 @@ public interface MeetingMapper {
 			       m.created_at, m.updated_at, c.meeting_id AS meeting_chat_id,
 			       (SELECT count(*)::int FROM event e
 			        WHERE e.meeting_id = m.meeting_id AND e.sequence_no > COALESCE(r.sequence_no, 0)
-			          AND e.user_id IS DISTINCT FROM #{userId}) AS unread_count
+			          AND e.user_id IS DISTINCT FROM #{userId}) AS unread_count,
+			       m.minutes
 			FROM meeting m
 			LEFT JOIN users u ON u.user_id = m.creator_id
 			LEFT JOIN meeting_chat c ON c.meeting_id = m.meeting_id
@@ -57,6 +58,12 @@ public interface MeetingMapper {
 			WHERE chatting_room_id = #{roomId} AND meeting_id = #{meetingId}
 			""")
 	int updateTitle(@Param("roomId") int roomId, @Param("meetingId") int meetingId, @Param("title") String title);
+
+	@Update("""
+			UPDATE meeting SET minutes = #{minutes}
+			WHERE chatting_room_id = #{roomId} AND meeting_id = #{meetingId}
+			""")
+	int saveMinutes(int roomId, int meetingId, String minutes);
 
 	// 호출자가 잠근 워크스페이스에서만 삭제한다. meetingId가 null이면 해당 워크스페이스의 회의 전체가 대상이다.
 	default int deleteWithRecords(int roomId, Integer meetingId) {
