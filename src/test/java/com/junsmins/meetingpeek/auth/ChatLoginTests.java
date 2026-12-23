@@ -7,12 +7,24 @@ import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
+import java.util.stream.LongStream;
 
+import com.junsmins.meetingpeek.canvas.CanvasEdits;
+import com.junsmins.meetingpeek.canvas.CanvasEdits.Edit;
 import com.junsmins.meetingpeek.chat.ChatRoomService;
 import com.junsmins.meetingpeek.chat.DirectChatService;
 import com.junsmins.meetingpeek.chat.ChatService;
@@ -26,7 +38,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -43,6 +57,7 @@ class ChatLoginTests {
 	@Autowired FriendService friends;
 	@Autowired MeetingService meetings;
 	@Autowired MeetingEventLog meetingEvents;
+	@Autowired CanvasEdits canvasEdits;
 	@Autowired ObjectMapper json;
 	@Autowired JdbcTemplate db;
 	@Autowired SimpMessagingTemplate broker;
@@ -596,6 +611,162 @@ class ChatLoginTests {
 			deleteWorkspace(room, owner);
 			db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, member);
 		}
+	}
+
+	@Test
+	void tenParticipantsKeepTheSameCanvasAfterConcurrentEditsAndReconnects() throws Exception {
+		int[] users = new int[10];
+		Arrays.setAll(users, i -> participant());
+		int room = rooms.create(users[0], "10명 동시 편집").chatroomId();
+		var connections = new Socket[users.length];
+		var client = HttpClient.newHttpClient();
+		try {
+			for (int i = 1; i < users.length; i++) {
+				rooms.respondToInvite(rooms.invite(room, users[0]).inviteToken(), users[i],
+						ChatRoomService.InviteDecision.ACCEPT);
+			}
+			int meeting = meetings.create(room, users[0], "10명 검증").meeting().meetingId();
+			int memo = canvasEdits.apply(meeting, users[0], new Edit("seed-memo", "ELEMENT_CREATE",
+					null, "MEMO", json.createObjectNode().put("text", "초안"), null)).el();
+			int removed = canvasEdits.apply(meeting, users[0], new Edit("seed-rect", "ELEMENT_CREATE",
+					null, "RECT", json.createObjectNode(), null)).el();
+			String topic = "/topic/meeting/" + meeting;
+			String edit = "/app/meeting/" + meeting + "/element";
+			String chat = "/app/meetings/" + meeting + "/chat";
+			String history = "/meetings/" + meeting + "/events";
+			String snapshot = "/meetings/" + meeting + "/canvas";
+			String[] headers = Arrays.stream(users).mapToObj(user -> "Bearer " + tokens.issue(user).accessToken())
+					.toArray(String[]::new);
+			List<List<JsonNode>> observed = new ArrayList<>();
+			for (int i = 0; i < connections.length; i++) {
+				connections[i] = openCanvasSocket(client, headers[i], topic);
+				var initial = new ArrayList<JsonNode>();
+				readJson(client, history, headers[i]).get("items").forEach(initial::add);
+				observed.add(initial);
+			}
+
+			String create = """
+					{"type":"ELEMENT_CREATE","clientOperationId":"retry-create","elementType":"MEMO","data":{"text":"재연결 확인"}}
+					""";
+			sendTogether(10, i -> {
+				var socket = connections[i];
+				switch (i) {
+					case 0 -> socket.raw(edit, """
+							{"type":"ELEMENT_UPDATE","clientOperationId":"move","elementId":%d,"data":{"x":42,"y":18}}
+							""".formatted(memo));
+					case 1 -> socket.raw(edit, """
+							{"type":"ELEMENT_UPDATE","clientOperationId":"text","elementId":%d,"baseVersion":0,"data":{"text":"첫 수정"}}
+							""".formatted(memo));
+					case 2 -> socket.raw(edit, """
+							{"type":"ELEMENT_DELETE","clientOperationId":"delete","elementId":%d,"baseVersion":0}
+							""".formatted(removed));
+					case 7 -> socket.raw(edit, create);
+					default -> socket.send(chat, "첫 채팅 " + i, "first-" + i);
+				}
+			});
+			for (int i = 0; i < connections.length; i++) collectEvents(connections[i], observed.get(i), 10);
+			JsonNode firstSnapshot = readJson(client, snapshot, headers[0]);
+			assertThat(firstSnapshot.at("/elements/0/data/text").asString()).isEqualTo("첫 수정");
+			assertThat(firstSnapshot.at("/elements/0/data/x").asInt()).isEqualTo(42);
+			assertThat(firstSnapshot.at("/elements/0/data/y").asInt()).isEqualTo(18);
+			assertThat(firstSnapshot.get("lastAppliedSeq").asLong()).isEqualTo(12);
+
+			for (int i = 7; i < connections.length; i++) connections[i].close();
+			sendTogether(7, i -> {
+				if (i < 2) connections[i].raw(edit, """
+						{"type":"ELEMENT_UPDATE","clientOperationId":"race","elementId":%d,"baseVersion":2,"data":{"text":"두 번째 수정 %d"}}
+						""".formatted(memo, i));
+				else connections[i].send(chat, "연결이 끊긴 동안 " + i, "offline-" + i);
+			});
+			for (int i = 0; i < 7; i++) collectEvents(connections[i], observed.get(i), 6);
+			for (int i = 7; i < connections.length; i++) {
+				connections[i] = openCanvasSocket(client, headers[i], topic);
+				var missing = readJson(client, history + "?after=12", headers[i]).get("items");
+				assertThat(missing.size()).isEqualTo(6);
+				missing.forEach(observed.get(i)::add);
+			}
+			sendTogether(10, i -> {
+				if (i == 7) connections[i].raw(edit, create);
+				else if (i == 8) connections[i].send(chat, "첫 채팅 8", "first-8");
+				else connections[i].send(chat, "재연결 뒤 " + i, "reconnect-" + i);
+			});
+			for (int i = 0; i < connections.length; i++) collectEvents(connections[i], observed.get(i), 8);
+			JsonNode finalSnapshot = readJson(client, snapshot, headers[0]);
+			var persisted = readJson(client, history, headers[0]).get("items").valueStream().toList();
+			assertThat(persisted.stream().map(event -> event.get("seq").asLong()))
+					.containsExactlyElementsOf(LongStream.rangeClosed(1, 26).boxed().toList());
+			assertThat(persisted.stream().filter(event -> event.at("/payload/data/text").asString()
+					.startsWith("두 번째 수정"))).hasSize(1);
+			for (var events : observed) {
+				events.sort(Comparator.comparingLong(event -> event.get("seq").asLong()));
+				assertThat(events).containsExactlyElementsOf(persisted);
+				assertReplayedCanvas(events, finalSnapshot);
+			}
+		} finally {
+			for (var socket : connections) if (socket != null) socket.close();
+			client.close();
+			deleteWorkspace(room, users[0]);
+			for (int user : users) db.update("DELETE FROM users WHERE user_id = ?", user);
+		}
+	}
+
+	private Socket openCanvasSocket(HttpClient client, String header, String topic) throws InterruptedException {
+		var socket = new Socket(client, header);
+		assertThat(socket.next()).startsWith("CONNECTED");
+		socket.subscribe(topic);
+		return socket;
+	}
+
+	private void sendTogether(int count, IntConsumer send) throws Exception {
+		var start = new CyclicBarrier(count);
+		try (var executor = Executors.newFixedThreadPool(count)) {
+			List<Future<?>> sent = new ArrayList<>();
+			for (int i = 0; i < count; i++) {
+				int index = i;
+				sent.add(executor.submit(() -> {
+					start.await(5, TimeUnit.SECONDS);
+					send.accept(index);
+					return null;
+				}));
+			}
+			for (var future : sent) future.get(10, TimeUnit.SECONDS);
+		}
+	}
+
+	private void collectEvents(Socket socket, List<JsonNode> events, int count) throws InterruptedException {
+		for (int i = 0; i < count; i++) {
+			String frame = socket.next();
+			assertThat(frame).startsWith("MESSAGE");
+			events.add(json.readTree(frame.substring(frame.indexOf("\n\n") + 2, frame.lastIndexOf('\0'))));
+		}
+	}
+
+	private JsonNode readJson(HttpClient client, String path, String header) throws Exception {
+		var response = client.send(request(path).header("Authorization", header).build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertThat(response.statusCode()).isEqualTo(200);
+		return json.readTree(response.body());
+	}
+
+	private void assertReplayedCanvas(List<JsonNode> events, JsonNode snapshot) {
+		var elements = new HashMap<Integer, ObjectNode>();
+		for (var event : events) {
+			int id = event.path("el").asInt();
+			var payload = event.path("payload");
+			switch (event.path("type").asString()) {
+				case "ELEMENT_CREATE" -> elements.put(id, json.createObjectNode().put("elementId", id)
+						.put("type", payload.path("type").asString()).put("version", payload.path("version").asInt())
+						.set("data", payload.get("data").deepCopy()));
+				case "ELEMENT_UPDATE" -> {
+					var element = elements.get(id);
+					((ObjectNode) element.get("data")).setAll((ObjectNode) payload.get("data"));
+					element.put("version", payload.path("version").asInt());
+				}
+				case "ELEMENT_DELETE" -> elements.remove(id);
+			}
+		}
+		assertThat(snapshot.get("lastAppliedSeq").asLong()).isEqualTo(events.getLast().get("seq").asLong());
+		assertThat(snapshot.get("elements").valueStream()).containsExactlyInAnyOrderElementsOf(elements.values());
 	}
 
 	private int createActiveUser() {
