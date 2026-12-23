@@ -27,6 +27,8 @@ Java 21과 PostgreSQL을 준비하고 back/.env에 .env.example의 설정을 반
 | POST /api/user/login | `{"loginId":"jiho","password":"<비밀번호>"}` | 200 토큰 |
 | POST /api/user/login/google/exchange | 기존 회원의 콜백 세션 | 200 토큰 |
 | GET /api/user/me | Bearer | 200 `{"userId":5,"loginId":"jiho","nickname":"지호"}` |
+| PATCH /api/user/me | Bearer와 `{"nickname":" 새닉네임 "}` | 200 `{"userId":5,"loginId":"jiho","nickname":"새닉네임"}` |
+| PATCH /api/user/me/password | Bearer와 `{"currentPassword":"old-pass1","newPassword":"new-pass2"}` | 204 빈 응답 |
 | POST /api/user/logout | Bearer | 204 빈 응답 |
 | DELETE /api/user/me | Bearer | 204 빈 응답 |
 
@@ -37,6 +39,21 @@ Java 21과 PostgreSQL을 준비하고 back/.env에 .env.example의 설정을 반
 아이디는 64자, 닉네임은 100자, BCrypt 비밀번호는 UTF-8 기준 72바이트까지입니다. 공백만 있는 값은 허용하지 않습니다.
 
 실패는 `{"code":"...","message":"..."}` 형식입니다. 400 INVALID_REQUEST, 401 SIGNUP_SESSION_INVALID 또는 INVALID_CREDENTIALS 또는 UNAUTHORIZED, 409 LOGIN_ID_ALREADY_EXISTS 또는 WORKSPACE_OWNER, 503 GOOGLE_AUTH_UNAVAILABLE 또는 AUTH_UNAVAILABLE을 처리합니다. 가입 아이디가 중복되면 같은 세션에서 수정 후 다시 제출합니다.
+
+## 내 정보 수정 · S6-2
+
+두 PATCH 요청은 `Authorization: Bearer <accessToken>`과 `Content-Type: application/json`을 사용합니다. 수정 대상은 토큰의 사용자입니다.
+
+- 닉네임은 양끝 공백을 `strip()`으로 제거한 뒤 1~100자여야 합니다. 성공하면 `GET /api/user/me`와 같은 형식으로 저장된 프로필을 반환합니다.
+- 현재 비밀번호는 공백을 제거하지 않고 저장된 BCrypt 해시와 대조합니다. 새 비밀번호는 8~72자이며 ASCII `!`부터 `~`까지(0x21~0x7E)만 허용합니다. 한글, 공백, 제어 문자는 허용하지 않습니다. 새 비밀번호는 BCrypt 해시로 저장하며 기존 JWT는 유지합니다.
+
+| HTTP | code | 처리 |
+| --- | --- | --- |
+| 400 | INVALID_REQUEST | 필수 값 누락, 공백뿐인 닉네임, 길이 또는 새 비밀번호 문자 규칙 위반 등 입력값을 확인합니다. |
+| 400 | INVALID_CURRENT_PASSWORD | 현재 비밀번호가 일치하지 않습니다. 로그인 상태를 유지하고 다시 입력받습니다. |
+| 401 | UNAUTHORIZED | 인증이 없거나 유효하지 않습니다. 다시 로그인합니다. |
+
+오류 예시 `{"code":"INVALID_CURRENT_PASSWORD","message":"현재 비밀번호를 확인해 주세요."}`
 
 ## 이번 구현에서 정한 정책과 통합할 부분
 

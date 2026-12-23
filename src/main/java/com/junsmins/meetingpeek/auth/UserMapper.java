@@ -38,6 +38,23 @@ public interface UserMapper {
 	@Select("SELECT user_id, login_id, nickname FROM users WHERE user_id=#{userId} AND status='ACTIVE'")
 	Optional<Profile> findProfile(@Param("userId") int userId);
 
+	@Select(value = """
+			UPDATE users SET nickname=#{nickname} WHERE user_id=#{userId} AND status='ACTIVE'
+			RETURNING user_id, login_id, nickname
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	Optional<Profile> rename(@Param("userId") int userId, @Param("nickname") String nickname);
+
+	@Select("SELECT password_hash FROM users WHERE user_id=#{userId} AND status='ACTIVE'")
+	Optional<String> passwordHash(int userId);
+
+	@Update("""
+			UPDATE users SET password_hash=#{newHash}
+			WHERE user_id=#{userId} AND status='ACTIVE' AND password_hash=#{currentHash}
+			""")
+	int changePassword(@Param("userId") int userId, @Param("currentHash") String currentHash,
+			@Param("newHash") String newHash);
+
 	@Select("""
 			SELECT chatting_room_id FROM work_space WHERE chatting_room_id IN
 			(SELECT chatting_room_id FROM work_space_member WHERE user_id=#{userId})

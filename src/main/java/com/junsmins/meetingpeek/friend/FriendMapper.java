@@ -6,6 +6,7 @@ import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -13,6 +14,7 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface FriendMapper {
 	record Member(int userId, String loginId, String nickname) {}
+	record FriendRow(int userId, String loginId, String nickname, OffsetDateTime lastSeenAt) {}
 	record Incoming(int requesterUserId, String loginId, String nickname, OffsetDateTime createdAt) {}
 	record Sent(int receiverUserId, OffsetDateTime createdAt) {}
 
@@ -66,15 +68,26 @@ public interface FriendMapper {
 			""")
 	boolean requestExists(@Param("sender") int sender, @Param("receiver") int receiver);
 
-	@Select("""
-			SELECT u.user_id, u.login_id, u.nickname FROM friend f
+	String ACCEPTED = """
+			FROM friend f
 			JOIN users u ON u.user_id = CASE WHEN f.requester_user_id=#{userId}
 				THEN f.receiver_user_id ELSE f.requester_user_id END
 			WHERE #{userId} IN (f.requester_user_id, f.receiver_user_id)
 				AND f.status='ACCEPTED' AND u.status='ACTIVE'
-			ORDER BY u.nickname, u.user_id
-			""")
-	List<Member> friends(@Param("userId") int userId);
+			""";
+
+	@Select("SELECT u.user_id, u.login_id, u.nickname, u.last_seen_at " + ACCEPTED + " ORDER BY u.nickname, u.user_id")
+	List<FriendRow> friends(int userId);
+
+	@Select("SELECT u.user_id " + ACCEPTED)
+	List<Integer> friendIds(int userId);
+
+	@Select(value = """
+			UPDATE users SET last_seen_at=now() WHERE user_id=#{userId} AND status='ACTIVE'
+			RETURNING last_seen_at
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	OffsetDateTime markOffline(int userId);
 
 	@Delete("""
 			DELETE FROM friend WHERE status='ACCEPTED'

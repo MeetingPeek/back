@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
@@ -110,6 +111,28 @@ class AuthController {
 	@GetMapping("/me")
 	UserMapper.Profile me(@RequestHeader(name="Authorization", required=false) String header) {
 		return authService.profile(tokens.userId(header));
+	}
+
+	record Rename(@NotBlank @Size(max = 100) String nickname) {
+		Rename {
+			if (nickname != null) nickname = nickname.strip();
+		}
+	}
+
+	record ChangePassword(@NotBlank @Size(max = 72) String currentPassword,
+			@NotBlank @Pattern(regexp = "[!-~]{8,72}") String newPassword) {}
+
+	@PatchMapping("/me")
+	UserMapper.Profile rename(@RequestHeader(name="Authorization", required=false) String header,
+			@Valid @RequestBody Rename body) {
+		return authService.rename(tokens.userId(header), body.nickname());
+	}
+
+	@PatchMapping("/me/password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void changePassword(@RequestHeader(name="Authorization", required=false) String header,
+			@Valid @RequestBody ChangePassword body) {
+		authService.changePassword(tokens.userId(header), body.currentPassword(), body.newPassword());
 	}
 
 	@PostMapping("/logout")

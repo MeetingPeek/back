@@ -61,7 +61,7 @@ class FriendController {
 	}
 
 	@GetMapping
-	List<FriendMapper.Member> list(@RequestHeader(name = "Authorization", required = false) String header) {
+	List<FriendService.Friend> list(@RequestHeader(name = "Authorization", required = false) String header) {
 		return friends.friends(tokens.userId(header));
 	}
 

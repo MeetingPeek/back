@@ -1,4 +1,4 @@
-# 친구 API · F-003
+# 친구 API · F-003, F-026
 
 [이슈 #8](https://github.com/MeetingPeek/back/issues/8) · [노션 명세](https://app.notion.com/p/43922813cc45807d95d6fedab7218deb)
 
@@ -12,9 +12,21 @@
    - 200 응답 예시 `[{"requesterUserId":5,"loginId":"jiho","nickname":"지호","createdAt":"2026-12-19T02:00:00Z"}]`
 3. 서윤이 `POST /api/friend/request/5`에 `{"accept":true}`를 보내면 200과 `{"status":"ACCEPTED"}`가 반환됩니다. 거절할 때는 `{"accept":false}`를 보내며 응답은 `{"status":"REJECTED"}`입니다. 경로의 5는 신청자의 사용자 번호입니다.
 4. `GET /api/friend`는 수락된 상대방만 닉네임, 사용자 번호 순으로 반환합니다. 지호와 서윤 양쪽 목록에 서로가 표시됩니다.
-   - 지호의 200 응답 예시 `[{"userId":8,"loginId":"seoyun","nickname":"서윤"}]`
+   - 지호의 200 응답 예시 `[{"userId":8,"loginId":"seoyun","nickname":"서윤","online":false,"lastSeenAt":"2026-12-23T06:30:00Z"}]`
 
 두 목록 모두 결과가 없으면 `[]`입니다. 거절 후 재신청을 허용합니다. 거절한 요청은 목록에서 사라지고 기존과 같은 방향으로 재신청하면 해당 행을 다시 PENDING으로 바꿉니다.
+
+## 친구 접속 상태 · F-026
+
+`GET /api/friend`의 각 항목과 접속 상태 이벤트는 같은 기준을 사용합니다. 워크스페이스·회의 정보는 포함하지 않습니다.
+
+| 상태 | online | lastSeenAt |
+| --- | --- | --- |
+| 인증된 STOMP 연결이 하나 이상 있음 | true | null |
+| 오프라인이며 마지막 종료 기록이 없음 | false | null |
+| 오프라인이며 마지막 종료 기록이 있음 | false | 시간대가 포함된 ISO-8601 문자열 |
+
+첫 연결과 마지막 연결 종료 때만 상태 변경을 알립니다. 탭을 일부 닫거나 회의에 입장·퇴장해도 상태는 바뀌지 않습니다. 마지막 연결이 끊어지면 서버가 `users.last_seen_at`(TIMESTAMPTZ)에 DB의 `now()`를 저장합니다. 재접속 중에는 이전 종료 시각을 노출하지 않습니다. 온라인 판정은 현재 서버의 메모리에서 추적하는 연결을 기준으로 합니다.
 
 ## 워크스페이스 멤버에게 신청
 
@@ -56,5 +68,7 @@
 | 수락 | 신청한 12번 | `{"type":"FRIEND_REQUEST_ACCEPTED","requesterUserId":12,"receiverUserId":23}` |
 | 거절 | 신청한 12번 | `{"type":"FRIEND_REQUEST_REJECTED","requesterUserId":12,"receiverUserId":23}` |
 | 삭제 | 삭제한 사람의 친구 23번 | `{"type":"FRIEND_REMOVED","userId":12,"friendUserId":23}` |
+| 접속 | 8번과 친구 관계가 수락된 사용자 | `{"type":"FRIEND_PRESENCE_CHANGED","userId":8,"online":true,"lastSeenAt":null}` |
+| 종료 | 8번과 친구 관계가 수락된 사용자 | `{"type":"FRIEND_PRESENCE_CHANGED","userId":8,"online":false,"lastSeenAt":"2026-12-23T06:30:00Z"}` |
 
 `loginId`와 `nickname`은 신청자의 정보입니다. 재연결하면 `GET /api/friend/request`와 `GET /api/friend`로 최신 상태를 조회합니다. 친구 목록의 `userId`로 [워크스페이스 직접 초대](chatroom-invites.md)를 보낼 수 있습니다.

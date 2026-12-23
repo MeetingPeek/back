@@ -6,6 +6,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
@@ -45,6 +46,75 @@ class ChatLoginTests {
 	@Autowired ObjectMapper json;
 	@Autowired JdbcTemplate db;
 	@Autowired SimpMessagingTemplate broker;
+
+	@Test
+	void onlyAcceptedFriendsSeeFirstConnectionAndLastDisconnect() throws Exception {
+		int owner = participant(), peer = participant(), pending = participant();
+		String host = "Bearer " + tokens.issue(owner).accessToken();
+		String guest = "Bearer " + tokens.issue(peer).accessToken();
+		var query = request("/friend").header("Authorization", host).build();
+		try (var client = HttpClient.newHttpClient(); var observer = new Socket(client, host);
+				var other = new Socket(client, "Bearer " + tokens.issue(pending).accessToken())) {
+			assertThat(observer.next()).startsWith("CONNECTED");
+			assertThat(other.next()).startsWith("CONNECTED");
+			friends.requestById(peer, owner);
+			friends.respond(owner, peer, true);
+			friends.requestById(peer, pending);
+			observer.personal(owner, "friend-events");
+			other.personal(pending, "friend-events");
+			assertFriend(client, query, peer, false, null);
+			try (var first = new Socket(client, guest)) {
+				assertThat(first.next()).startsWith("CONNECTED");
+				assertFriendEvent(observer, peer, true);
+				try (var second = new Socket(client, guest)) {
+					assertThat(second.next()).startsWith("CONNECTED");
+					observer.expectSilence();
+				}
+				observer.expectSilence();
+				assertFriend(client, query, peer, true, null);
+				assertThat(lastSeen(peer)).isNull();
+			}
+			String timestamp = assertFriendEvent(observer, peer, false);
+			assertThat(OffsetDateTime.parse(timestamp)).isEqualTo(lastSeen(peer));
+			assertFriend(client, query, peer, false, timestamp);
+			try (var again = new Socket(client, guest)) {
+				assertThat(again.next()).startsWith("CONNECTED");
+				assertFriendEvent(observer, peer, true);
+				assertFriend(client, query, peer, true, null);
+			}
+			assertFriendEvent(observer, peer, false);
+			other.expectSilence();
+		} finally {
+			db.update("DELETE FROM friend WHERE requester_user_id=?", peer);
+			db.update("DELETE FROM users WHERE user_id IN (?, ?, ?)", owner, peer, pending);
+		}
+	}
+
+	private OffsetDateTime lastSeen(int id) {
+		return db.queryForObject("SELECT last_seen_at FROM users WHERE user_id=?", OffsetDateTime.class, id);
+	}
+
+	private void assertFriend(HttpClient client, HttpRequest query, int peer, boolean online, String time) throws Exception {
+		var list = json.readTree(client.send(query, HttpResponse.BodyHandlers.ofString()).body());
+		assertThat(list.size()).isOne();
+		var item = list.get(0);
+		assertThat(item.propertyNames()).containsExactlyInAnyOrder("userId", "loginId", "nickname", "online", "lastSeenAt");
+		assertThat(item.get("userId").asInt()).isEqualTo(peer);
+		assertThat(item.get("online").asBoolean()).isEqualTo(online);
+		if (time == null) assertThat(item.get("lastSeenAt").isNull()).isTrue();
+		else assertThat(item.get("lastSeenAt").asString()).isEqualTo(time);
+	}
+
+	private String assertFriendEvent(Socket observer, int peer, boolean online) throws Exception {
+		String frame = observer.next();
+		var event = json.readTree(frame.substring(frame.indexOf("\n\n") + 2, frame.lastIndexOf('\0')));
+		assertThat(event.propertyNames()).containsExactlyInAnyOrder("type", "userId", "online", "lastSeenAt");
+		assertThat(event.get("type").asString()).isEqualTo("FRIEND_PRESENCE_CHANGED");
+		assertThat(event.get("userId").asInt()).isEqualTo(peer);
+		assertThat(event.get("online").asBoolean()).isEqualTo(online);
+		assertThat(event.get("lastSeenAt").isNull()).isEqualTo(online);
+		return online ? null : event.get("lastSeenAt").asString();
+	}
 
 	@Test
 	void workspacePresenceTracksFirstConnectionMeetingSwitchAndLastAbort() throws Exception {

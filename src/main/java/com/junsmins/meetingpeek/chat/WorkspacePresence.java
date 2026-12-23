@@ -4,10 +4,12 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.junsmins.meetingpeek.meeting.MeetingMapper;
 import com.junsmins.meetingpeek.meeting.MeetingService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
@@ -20,6 +22,7 @@ import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 @Component
 @RequiredArgsConstructor
 public class WorkspacePresence {
+	public record ConnectionChanged(int userId, boolean online) {}
 	public record Status(int userId, boolean online, Integer meetingId) {}
 	record Change(String type, int chatroomId, int userId, boolean online, Integer meetingId) {}
 	private record Member(int roomId, int userId) {}
@@ -27,6 +30,7 @@ public class WorkspacePresence {
 	private final ChatRoomMapper rooms;
 	private final MeetingMapper meetings;
 	private final SimpMessagingTemplate broker;
+	private final ApplicationEventPublisher events;
 	private final Map<String, Integer> sessions = new HashMap<>();
 	private final Map<Integer, Integer> connections = new HashMap<>();
 	private final Map<Member, LinkedHashSet<Integer>> active = new HashMap<>();
@@ -60,7 +64,12 @@ public class WorkspacePresence {
 		broadcast(user);
 	}
 
+	public synchronized Set<Integer> onlineUserIds() {
+		return Set.copyOf(connections.keySet());
+	}
+
 	private void broadcast(int user) {
+		events.publishEvent(new ConnectionChanged(user, connections.containsKey(user)));
 		for (var room : rooms.listForUser(user)) publish(new Member(room.chatroomId(), user));
 	}
 

@@ -49,6 +49,19 @@ class AuthService {
 		return users.findProfile(id).orElseThrow(AccessTokens::unauthorized);
 	}
 
+	UserMapper.Profile rename(int id, String nickname) {
+		return users.rename(id, nickname).orElseThrow(AccessTokens::unauthorized);
+	}
+
+	void changePassword(int id, String currentPassword, String newPassword) {
+		if (currentPassword.getBytes(StandardCharsets.UTF_8).length > 72) throw invalid();
+		String hash = users.passwordHash(id).orElseThrow(AccessTokens::unauthorized);
+		if (!passwords.matches(currentPassword, hash)
+				|| users.changePassword(id, hash, passwords.encode(newPassword)) != 1) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "현재 비밀번호를 확인해 주세요.");
+		}
+	}
+
 	@Transactional
 	public void withdraw(int id) {
 		// Serialize membership changes with the workspace locks used by chat.
