@@ -137,6 +137,30 @@ class MeetingApiTests {
 	}
 
 	@Test
+	void meetingChangesMarkOnlyOtherWorkspaceMembers() throws Exception {
+		User owner = login("방장");
+		User member = login("참여자");
+		int roomId = createRoom(owner);
+		rooms.insertMember(roomId, member.id());
+
+		int meetingId = createMeeting(path(roomId), owner);
+		long first = rooms.listForUser(member.id()).getFirst().activityId();
+		assertThat(first).isPositive();
+		assertThat(rooms.listForUser(owner.id()).getFirst().activityId()).isZero();
+
+		String minutes = path(roomId) + "/" + meetingId + "/minutes";
+		String body = "{\"content\":\"월요일에 검토합니다.\"}";
+		mvc.perform(put(minutes).header(HttpHeaders.AUTHORIZATION, owner.header())
+				.contentType("application/json").content(body)).andExpect(status().isNoContent());
+		long edited = rooms.listForUser(member.id()).getFirst().activityId();
+		assertThat(edited).isGreaterThan(first);
+
+		mvc.perform(put(minutes).header(HttpHeaders.AUTHORIZATION, owner.header())
+				.contentType("application/json").content(body)).andExpect(status().isNoContent());
+		assertThat(rooms.listForUser(member.id()).getFirst().activityId()).isEqualTo(edited);
+	}
+
+	@Test
 	void deletingOneMeetingRemovesItsRecordsAndRoomDeletionReusesTheSameCleanup() throws Exception {
 		User owner = login("방장");
 		User author = login("회의 작성자");

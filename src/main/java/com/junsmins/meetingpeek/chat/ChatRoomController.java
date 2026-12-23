@@ -30,6 +30,16 @@ public class ChatRoomController {
 	private final ChatAuthentication authentication;
 	private final ChatRoomService rooms;
 	private final WorkspacePresence presence;
+	private final WorkspaceActivityService activity;
+
+	public record ReadActivity(@Positive long activityId) {}
+
+	@PostMapping("/{chatroomId}/activity/read")
+	public WorkspaceActivityService.ReadResult readActivity(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable @Positive int chatroomId, @Valid @RequestBody ReadActivity request) {
+		return activity.read(chatroomId, userId(authorization), request.activityId());
+	}
 
 	@GetMapping("/{chatroomId}/presence")
 	public List<WorkspacePresence.Status> presence(

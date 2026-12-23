@@ -166,7 +166,8 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 				|| "/user/queue/canvas-ack".equals(destination)
 				|| ("/user" + ChatSocketController.MEETING_CHAT_ACK).equals(destination)
 				|| FriendNotifications.SUBSCRIPTION.equals(destination)
-				|| ChatRoomNotifications.SUBSCRIPTION.equals(destination)) {
+				|| ChatRoomNotifications.SUBSCRIPTION.equals(destination)
+				|| WorkspaceActivityService.SUBSCRIPTION.equals(destination)) {
 			return;
 		}
 		if (matches(MEETING_CHAT_TOPIC, destination)) {

@@ -13,6 +13,7 @@ class PeekReplyWriter {
 	private final PeekQuestionMapper questions;
 	private final ChatRoomMapper rooms;
 	private final ApplicationEventPublisher events;
+	private final WorkspaceActivityService activity;
 
 	@Transactional
 	public ChatEvent finish(PeekQuestionMapper.Question question, String lease, String text, JsonNode cards) {
@@ -20,6 +21,7 @@ class PeekReplyWriter {
 		if (questions.finish(question.questionId(), lease) != 1 || workspace == null
 				|| !chats.isMember(workspace, question.userId())) return null;
 		var message = questions.answer(workspace, text, cards.toString());
+		activity.changed(workspace, null);
 		events.publishEvent(new ChatRoomNotifications.WorkspaceDelivery(workspace, message.messageId(),
 				rooms.listMembers(workspace).stream().map(ChatRoom.Member::userId).toList()));
 		return ChatEvent.peek(message, cards);

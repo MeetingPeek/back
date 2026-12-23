@@ -34,13 +34,15 @@ public class ChatRoomService {
 	private final ChatService chat;
 	private final ApplicationEventPublisher events;
 	private final Duration inviteTtl;
+	private final WorkspaceActivityService activity;
 
 	public ChatRoomService(ChatRoomMapper rooms, MeetingMapper meetings, ChatService chat, ApplicationEventPublisher events,
-			@Value("${meetingpeek.chat.invite-ttl:PT24H}") String inviteTtl) {
+			WorkspaceActivityService activity, @Value("${meetingpeek.chat.invite-ttl:PT24H}") String inviteTtl) {
 		this.rooms = rooms;
 		this.meetings = meetings;
 		this.chat = chat;
 		this.events = events;
+		this.activity = activity;
 		this.inviteTtl = Duration.parse(inviteTtl);
 		if (this.inviteTtl.isZero() || this.inviteTtl.isNegative()) {
 			throw new IllegalArgumentException("CHAT_INVITE_TTL must be a positive ISO 8601 duration");
@@ -93,6 +95,7 @@ public class ChatRoomService {
 		}
 		List<ChatRoom.Member> members = rooms.listMembers(roomId);
 		rooms.deleteMember(roomId, userId);
+		activity.changed(roomId, userId);
 		publish("MEMBER_LEFT", roomId, userId, members);
 	}
 
@@ -112,6 +115,7 @@ public class ChatRoomService {
 			return;
 		}
 		rooms.updateOwner(roomId, newOwnerId);
+		activity.changed(roomId, userId);
 		publish("OWNER_CHANGED", roomId, newOwnerId, rooms.listMembers(roomId));
 	}
 
@@ -230,6 +234,7 @@ public class ChatRoomService {
 		}
 
 		rooms.insertMember(roomId, userId);
+		activity.changed(roomId, userId);
 		rooms.respondToInvite(invite.invitationId(), userId, status);
 		// 링크로 먼저 입장해도 같은 방의 직접 초대를 대기 목록에 남기지 않는다.
 		if (invite.receiverUserId() == null) rooms.acceptPendingInvites(roomId, userId);

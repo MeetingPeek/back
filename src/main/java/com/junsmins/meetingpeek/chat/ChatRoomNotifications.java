@@ -61,6 +61,11 @@ public class ChatRoomNotifications {
 		messaging.convertAndSendToUser(Integer.toString(event.receiverUserId()), QUEUE, event);
 	}
 
+	@TransactionalEventListener
+	public void send(WorkspaceActivityService.Delivery delivery) {
+		messaging.convertAndSendToUser(Integer.toString(delivery.userId()), WorkspaceActivityService.QUEUE, delivery.signal());
+	}
+
 	record InviteReceived(String type, int chatroomId, int requesterUserId, int receiverUserId,
 			String inviteToken, OffsetDateTime expiresAt) {}
 
