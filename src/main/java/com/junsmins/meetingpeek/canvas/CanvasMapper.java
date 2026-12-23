@@ -21,6 +21,18 @@ public interface CanvasMapper {
 			""")
 	List<Row> elements(int meetingId);
 
+	// 기준 이후 버전이 모두 기록돼 있고, 변경된 속성이 좌표뿐일 때만 통과한다.
+	@Select("""
+			SELECT count(DISTINCT payload -> 'version') = #{currentVersion} - #{baseVersion}
+			       AND bool_and(((payload -> 'data') - ARRAY['x', 'y']) IS NOT DISTINCT FROM '{}'::jsonb)
+			FROM event
+			WHERE meeting_id = #{meetingId} AND element_id = #{id} AND type = 'ELEMENT_UPDATE'
+			  AND jsonb_typeof(payload -> 'version') = 'number'
+			  AND payload -> 'version' > to_jsonb(CAST(#{baseVersion} AS integer))
+			  AND payload -> 'version' <= to_jsonb(CAST(#{currentVersion} AS integer))
+			""")
+	boolean onlyPositionChanged(int meetingId, int id, int baseVersion, int currentVersion);
+
 	@Select("SELECT COALESCE(MAX(sequence_no), 0) FROM event WHERE meeting_id = #{meetingId}")
 	long lastSequence(int meetingId);
 	@Select(value = """

@@ -186,6 +186,50 @@ class MeetingEventTests {
 	}
 
 	@Test
+	void textEditsKeepMovesButStillConflictWithOtherTextEdits() {
+		rooms.respondToInvite(rooms.invite(room, user).inviteToken(), stranger, ChatRoomService.InviteDecision.ACCEPT);
+		var original = json.createObjectNode().put("text", "안건");
+		int id = edits.apply(meeting, user, new Edit("memo", "ELEMENT_CREATE", null, "MEMO", original, null)).el();
+
+		edits.apply(meeting, stranger, new Edit("move-x", "ELEMENT_UPDATE", id, null,
+				json.createObjectNode().put("x", 40), null));
+		edits.apply(meeting, stranger, new Edit("move-y", "ELEMENT_UPDATE", id, null,
+				json.createObjectNode().put("y", 60), null));
+		var body = json.createObjectNode().put("text", "확정 안건");
+		var saved = edits.apply(meeting, user, new Edit("body", "ELEMENT_UPDATE", id, null, body, 0));
+		assertThat(saved.payload().get("data")).isEqualTo(body);
+		assertThat(saved.payload().get("version").asInt()).isEqualTo(3);
+		assertThat(saved.payload().at("/before/data/x").asInt()).isEqualTo(40);
+		assertThat(saved.payload().at("/before/data/y").asInt()).isEqualTo(60);
+
+		var staleBody = new Edit("stale-body", "ELEMENT_UPDATE", id, null, original, 0);
+		assertThatThrownBy(() -> edits.apply(meeting, stranger, staleBody)).isInstanceOfSatisfying(ApiException.class,
+				e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_VERSION_CONFLICT"));
+		var current = canvas.current(meeting, user);
+		assertThat(current.lastAppliedSeq()).isEqualTo(saved.seq());
+		assertThat(current.elements()).singleElement().satisfies(element -> {
+			assertThat(element.data().get("text").asString()).isEqualTo("확정 안건");
+			assertThat(element.data().get("x").asInt()).isEqualTo(40);
+			assertThat(element.data().get("y").asInt()).isEqualTo(60);
+		});
+	}
+
+	@Test
+	void missingEditHistoryDoesNotAllowAStaleTextEdit() {
+		var original = json.createObjectNode().put("text", "이전 메모");
+		int id = edits.apply(meeting, user, new Edit("memo", "ELEMENT_CREATE", null, "MEMO", original, null)).el();
+		db.update("UPDATE canvas_element SET version = 1 WHERE element_id = ?", id);
+
+		var draft = new Edit("old-draft", "ELEMENT_UPDATE", id, null,
+				json.createObjectNode().put("text", "뒤늦은 수정"), 0);
+		assertThatThrownBy(() -> edits.apply(meeting, user, draft)).isInstanceOfSatisfying(ApiException.class,
+				e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_VERSION_CONFLICT"));
+		var current = canvas.current(meeting, user);
+		assertThat(current.lastAppliedSeq()).isEqualTo(1);
+		assertThat(current.elements().getFirst().data().get("text").asString()).isEqualTo("이전 메모");
+	}
+
+	@Test
 	void diamondLayerChangesKeepOtherFieldsAndSnapshotOrder() {
 		var diamond = edits.apply(meeting, user, new Edit("diamond", "ELEMENT_CREATE", null, "DIAMOND",
 				json.createObjectNode().put("width", 80), null));

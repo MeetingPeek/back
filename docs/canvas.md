@@ -94,6 +94,10 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 
 미리보기는 서버가 who를 붙인다. 캔버스 절대좌표를 한 묶음에 최대 64점씩 보내고, 완료 시 같은 strokeId를 clientOperationId로 사용해 상대좌표 STROKE를 생성한다. 확정 이벤트의 who와 payload.clientOperationId로 임시 선을 제거한다. 취소할 때만 STROKE_CANCEL을 보낸다. 최종 획은 최대 2,000점, 글은 10,000자, STOMP 프레임은 128 KiB 이하다.
 
+### 위치 이동 중 본문 편집
+
+메모·텍스트의 본문만 저장할 때는 기준 버전 이후의 변경 이력이 모두 있고, 변경된 속성이 위치(x, y)뿐이면 최신 좌표를 유지한 채 본문을 저장한다. 그사이 본문이 바뀌었거나 이력이 누락된 경우에는 충돌로 처리한다.
+
 ### 회의 접속자
 
 로그인한 워크스페이스 멤버는 `GET /api/meetings/{meetingId}/participants`에 `Authorization: Bearer <JWT>`를 보내 현재 접속자를 조회한다. 해당 회의의 `/topic/meeting/{meetingId}/preview` 구독자만 사용자 ID 오름차순으로 반환한다. 접속자가 없으면 200과 함께 `[]`를 반환한다. 비멤버는 403 `FORBIDDEN`, 존재하지 않는 회의는 404 `NOT_FOUND`다.
