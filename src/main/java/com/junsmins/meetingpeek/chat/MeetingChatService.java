@@ -1,5 +1,6 @@
 package com.junsmins.meetingpeek.chat;
 
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
@@ -27,6 +28,7 @@ public class MeetingChatService {
 			if (mapper.limited(inviteId)) {
 				throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AGENT_RATE_LIMITED", "잠시 후 다시 전송해 주세요.");
 			}
+			ContentModeration.requireAllowedText(request.content());
 			return mapper.insertAgent(meetingId, userId, inviteId, request);
 		});
 	}
@@ -34,6 +36,7 @@ public class MeetingChatService {
 	private int saveOrFind(int meetingId, int userId, ChatSendRequest request) {
 		var previous = mapper.find(meetingId, userId, request.clientMessageId());
 		if (previous == null) {
+			ContentModeration.requireAllowedText(request.content());
 			return mapper.insert(meetingId, userId, request);
 		}
 		return retry(previous, request);

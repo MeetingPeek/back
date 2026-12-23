@@ -4,6 +4,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
@@ -189,6 +190,7 @@ public class CanvasEdits {
 				default -> false;
 			};
 			if (!valid) throw invalid();
+			if (key.equals("text")) ContentModeration.requireAllowedText(v.asString());
 		}
 		if (create) {
 			defaults.setAll(data);
@@ -214,6 +216,7 @@ public class CanvasEdits {
 			if (!row.isArray() || row.size() != columns) return false;
 			for (var cell : row) {
 				if (!cell.isString() || cell.asString().length() > TABLE_CELL_LIMIT || cell.asString().contains("\0")) return false;
+				ContentModeration.requireAllowedText(cell.asString());
 				length += cell.asString().length();
 			}
 		}

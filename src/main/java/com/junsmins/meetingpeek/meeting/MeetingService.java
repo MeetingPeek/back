@@ -6,6 +6,7 @@ import java.util.Objects;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.junsmins.meetingpeek.chat.ChatRoomMapper;
 import com.junsmins.meetingpeek.chat.ChatService;
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -30,6 +31,7 @@ public class MeetingService {
 		lockWorkspace(roomId);
 		requireWorkspaceMember(roomId, userId);
 
+		ContentModeration.requireAllowedText(title);
 		int meetingId = meetings.insert(roomId, title.strip(), userId);
 		meetings.insertChat(meetingId);
 		// 캔버스는 회의의 요소로 구성된다. 생성 직후에는 요소와 이벤트가 없다.
@@ -52,6 +54,7 @@ public class MeetingService {
 	public Meeting rename(int roomId, int meetingId, int userId, String title) {
 		lockWorkspace(roomId);
 		requireCanManageMeeting(roomId, meetingId, userId);
+		ContentModeration.requireAllowedText(title);
 		if (meetings.updateTitle(roomId, meetingId, title.strip()) == 0) {
 			throw meetingNotFound();
 		}
@@ -62,6 +65,7 @@ public class MeetingService {
 	public void saveMinutes(int roomId, int meetingId, int userId, String minutes) {
 		lockWorkspace(roomId);
 		requireWorkspaceMember(roomId, userId);
+		ContentModeration.requireAllowedText(minutes);
 		if (meetings.saveMinutes(roomId, meetingId, minutes.strip()) == 0) {
 			throw meetingNotFound();
 		}

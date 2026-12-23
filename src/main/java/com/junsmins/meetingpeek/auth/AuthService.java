@@ -3,6 +3,7 @@ package com.junsmins.meetingpeek.auth;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
+import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,8 @@ class AuthService {
 	@Transactional
 	public AccessTokens.Token signup(int id, String loginId, String password, String nickname) {
 		if (password.getBytes(StandardCharsets.UTF_8).length > 72) throw invalid();
+		ContentModeration.requireAllowedName(loginId, "LOGIN_ID_RESERVED", "아이디");
+		ContentModeration.requireAllowedName(nickname, "NICKNAME_RESERVED", "닉네임");
 		try {
 			int changed = users.activate(id, loginId.strip(), passwords.encode(password), nickname.strip());
 			if (changed != 1) throw invalidSession();
