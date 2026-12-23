@@ -164,6 +164,37 @@ class MeetingEventTests {
 	}
 
 	@Test
+	void undoCreationAllowsOwnEditsButPreservesEditsFromAnotherMember() {
+		rooms.respondToInvite(rooms.invite(room, user).inviteToken(), stranger, ChatRoomService.InviteDecision.ACCEPT);
+		int own = edits.apply(meeting, user, new Edit("own", "ELEMENT_CREATE", null, "MEMO",
+				json.createObjectNode().put("text", "초안"), null)).el();
+		int shared = edits.apply(meeting, user, new Edit("shared", "ELEMENT_CREATE", null, "MEMO",
+				json.createObjectNode().put("text", "안건"), null)).el();
+		edits.apply(meeting, user, new Edit("own-edit", "ELEMENT_UPDATE", own, null,
+				json.createObjectNode().put("text", "내 수정"), 0));
+		edits.apply(meeting, stranger, new Edit("peer-edit", "ELEMENT_UPDATE", shared, null,
+				json.createObjectNode().put("text", "팀원 수정"), 0));
+		edits.apply(meeting, user, new Edit("restore-text", "ELEMENT_UPDATE", shared, null,
+				json.createObjectNode().put("text", "안건"), 1));
+
+		var undoOwn = new Edit("undo-own", "ELEMENT_DELETE", own, null, null, 1, true);
+		var deleted = edits.apply(meeting, user, undoOwn);
+		assertThat(edits.apply(meeting, user, undoOwn)).isEqualTo(deleted);
+		var undoShared = new Edit("undo-shared", "ELEMENT_DELETE", shared, null, null, 2, true);
+		assertThatThrownBy(() -> edits.apply(meeting, user, undoShared)).isInstanceOfSatisfying(ApiException.class,
+				e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_CREATION_CHANGED"));
+		var current = canvas.current(meeting, user);
+		assertThat(current.lastAppliedSeq()).isEqualTo(deleted.seq());
+		assertThat(current.elements()).singleElement().satisfies(element -> {
+			assertThat(element.elementId()).isEqualTo(shared);
+			assertThat(element.version()).isEqualTo(2);
+		});
+		// 명시적인 삭제에는 기존 버전 규칙이 적용된다.
+		edits.apply(meeting, user, new Edit("delete-shared", "ELEMENT_DELETE", shared, null, null, 2));
+		assertThat(canvas.current(meeting, user).elements()).isEmpty();
+	}
+
+	@Test
 	void concurrentRetriesProduceOnlyOneElementAndInvalidOperationsLeaveNoEvents() throws Exception {
 		var data = json.createObjectNode().put("fill", "blue");
 		var create = new Edit("one", "ELEMENT_CREATE", null, "ELLIPSE", data, null);
@@ -277,8 +308,36 @@ class MeetingEventTests {
 		assertThat(detached.data()).isEqualTo(saved.data().deepCopy().setAll(patch));
 		edits.apply(meeting, user, new Edit("move", "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", 10), null));
 		assertThat(canvas.current(meeting, user).elements().getLast()).isEqualTo(detached);
-		edits.apply(meeting, user, new Edit("erase", "ELEMENT_DELETE", id, null, null, 1));
-		assertThat(canvas.current(meeting, user).elements()).containsExactly(detached);
+		var beforeDelete = canvas.current(meeting, user);
+		assertThatThrownBy(() -> edits.apply(meeting, user, new Edit("stale-erase", "ELEMENT_DELETE", id, null, null, 0)))
+				.isInstanceOfSatisfying(ApiException.class,
+						e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_VERSION_CONFLICT"));
+		assertThat(canvas.current(meeting, user)).isEqualTo(beforeDelete);
+		assertThat(deliveries.committed).hasSize((int) beforeDelete.lastAppliedSeq());
+
+		var erase = new Edit("erase", "ELEMENT_DELETE", id, null, null, 1);
+		transaction.executeWithoutResult(status -> {
+			edits.apply(meeting, user, erase);
+			status.setRollbackOnly();
+		});
+		assertThat(canvas.current(meeting, user)).isEqualTo(beforeDelete);
+		assertThat(deliveries.committed).hasSize((int) beforeDelete.lastAppliedSeq());
+		var deleted = edits.apply(meeting, user, erase);
+		assertThat(edits.apply(meeting, user, erase)).isEqualTo(deleted);
+		var events = log.history(meeting, user, beforeDelete.lastAppliedSeq(), null, 10).items();
+		assertThat(events).hasSize(2);
+		var unlinked = events.getFirst();
+		assertThat(unlinked.type()).isEqualTo("ELEMENT_UPDATE");
+		assertThat(unlinked.el()).isEqualTo(arrow.el());
+		assertThat(unlinked.payload().at("/before/data/endLink")).isEqualTo(data.get("endLink"));
+		assertThat(unlinked.payload().at("/data/endLink").isNull()).isTrue();
+		assertThat(events.getLast()).isEqualTo(deleted);
+		assertThat(canvas.current(meeting, user).elements()).singleElement().satisfies(element -> {
+			assertThat(element.elementId()).isEqualTo(arrow.el());
+			assertThat(element.version()).isEqualTo(detached.version() + 1);
+			assertThat(element.data().get("endLink").isNull()).isTrue();
+			assertThat(element.data().path("x").asDouble() + element.data().at("/points/1/0").asDouble()).isEqualTo(10);
+		});
 	}
 
 	@Test
