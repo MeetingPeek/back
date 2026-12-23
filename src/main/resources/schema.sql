@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS meeting (
 
 -- 기존 회의의 작성자는 알 수 없으므로 NULL로 남긴다.
 ALTER TABLE meeting ADD COLUMN IF NOT EXISTS creator_id INT REFERENCES users (user_id) ON DELETE SET NULL;
+ALTER TABLE meeting ADD COLUMN IF NOT EXISTS minutes TEXT;
 
 -- 회의 채팅방 (회의 ID를 그대로 씀)
 CREATE TABLE IF NOT EXISTS meeting_chat (

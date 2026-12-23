@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -90,6 +91,44 @@ class MeetingApiTests {
 				.andExpect(content().string(""));
 		mvc.perform(get(meetings).header(HttpHeaders.AUTHORIZATION, owner.header())).andExpect(status().isOk())
 				.andExpect(jsonPath("$").isEmpty());
+	}
+
+	@Test
+	void workspaceMembersCanSaveAndReadMinutesForTheCorrectMeeting() throws Exception {
+		User owner = login("방장");
+		User member = login("참여자");
+		User outsider = login("외부 사용자");
+		int roomId = createRoom(owner);
+		int otherRoomId = createRoom(owner);
+		rooms.insertMember(roomId, member.id());
+		String meetings = path(roomId);
+		int meetingId = createMeeting(meetings, owner);
+		String detail = meetings + "/" + meetingId;
+		String content = "{\"content\":\"30초 회의록\\n\\n금요일에 배포하기로 했다.\"}";
+
+		mvc.perform(put(detail + "/minutes").contentType("application/json").content(content))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(put(detail + "/minutes").header(HttpHeaders.AUTHORIZATION, outsider.header())
+				.contentType("application/json").content(content)).andExpect(status().isForbidden());
+		mvc.perform(put(path(otherRoomId) + "/" + meetingId + "/minutes").header(HttpHeaders.AUTHORIZATION, owner.header())
+				.contentType("application/json").content(content)).andExpect(status().isNotFound());
+		mvc.perform(put(detail + "/minutes").header(HttpHeaders.AUTHORIZATION, member.header())
+				.contentType("application/json").content("{\"content\":\"  \"}")).andExpect(status().isBadRequest());
+		mvc.perform(get(detail).header(HttpHeaders.AUTHORIZATION, owner.header()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.minutes").isEmpty());
+
+		mvc.perform(put(detail + "/minutes").header(HttpHeaders.AUTHORIZATION, member.header())
+				.contentType("application/json").content(content)).andExpect(status().isNoContent());
+		mvc.perform(get(meetings).header(HttpHeaders.AUTHORIZATION, owner.header()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].minutes").value("30초 회의록\n\n금요일에 배포하기로 했다."));
+
+		mvc.perform(put(detail + "/minutes").header(HttpHeaders.AUTHORIZATION, owner.header())
+				.contentType("application/json").content("{\"content\":\"월요일 배포로 변경.\"}"))
+				.andExpect(status().isNoContent());
+		mvc.perform(get(detail).header(HttpHeaders.AUTHORIZATION, member.header()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.minutes").value("월요일 배포로 변경."));
+		mvc.perform(delete(detail).header(HttpHeaders.AUTHORIZATION, owner.header())).andExpect(status().isNoContent());
 	}
 
 	@Test
