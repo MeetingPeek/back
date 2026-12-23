@@ -92,6 +92,32 @@ class AuthTests {
 	}
 
 	@Test
+	void signupAndRenameApplyTheSameNicknameRules() throws Exception {
+		var session = callback("auth-test-sub", "/signup");
+		String[] invalidNames = {"", "\u3164", "\u2800", "\u200B", "\u3000", "\u00A0\uFEFF", "가\t나", "닉\n", "가".repeat(101)};
+		for (String invalid : invalidNames) {
+			mvc.perform(post(BASE + "/signup").session(session).contentType("application/json")
+					.content(json.writeValueAsString(new AuthController.Signup("auth-test", "test-pass-1234", invalid))))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		String name = "가".repeat(100);
+		var response = mvc.perform(post(BASE + "/signup").session(session).contentType("application/json")
+				.content(FORM.replace("지호", "\u3164\u3000" + name + "\u200B\u2800")))
+				.andExpect(status().isCreated()).andReturn().getResponse();
+		String header = "Bearer " + json.readTree(response.getContentAsByteArray()).get("accessToken").asString();
+		for (String invalid : invalidNames) {
+			mvc.perform(patch(BASE + "/me").header("Authorization", header).contentType("application/json")
+					.content(json.writeValueAsString(new AuthController.Rename(invalid))))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		}
+		mvc.perform(get(BASE + "/me").header("Authorization", header))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value(name));
+		mvc.perform(patch(BASE + "/me").header("Authorization", header).contentType("application/json")
+				.content(json.writeValueAsString(new AuthController.Rename("\uFEFF지호 1👩‍💻\u00A0"))))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value("지호 1👩‍💻"));
+	}
+
+	@Test
 	void nicknameIsValidatedAfterStrippingAndReturnedAsProfile() throws Exception {
 		String header = "Bearer " + signup();
 		String name = "가".repeat(100);

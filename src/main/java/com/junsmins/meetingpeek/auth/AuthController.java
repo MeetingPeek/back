@@ -87,7 +87,7 @@ class AuthController {
 	}
 
 	record Signup(@NotBlank @Size(max=64) String loginId, @NotBlank @Size(max=72) String password,
-			@NotBlank @Size(max=100) String nickname) {}
+			String nickname) {}
 	record Login(@NotBlank @Size(max=64) String loginId, @NotBlank @Size(max=72) String password) {}
 
 	@PostMapping("/signup")
@@ -113,18 +113,14 @@ class AuthController {
 		return authService.profile(tokens.userId(header));
 	}
 
-	record Rename(@NotBlank @Size(max = 100) String nickname) {
-		Rename {
-			if (nickname != null) nickname = nickname.strip();
-		}
-	}
+	record Rename(String nickname) {}
 
 	record ChangePassword(@NotBlank @Size(max = 72) String currentPassword,
 			@NotBlank @Pattern(regexp = "[!-~]{8,72}") String newPassword) {}
 
 	@PatchMapping("/me")
 	UserMapper.Profile rename(@RequestHeader(name="Authorization", required=false) String header,
-			@Valid @RequestBody Rename body) {
+			@RequestBody Rename body) {
 		return authService.rename(tokens.userId(header), body.nickname());
 	}
 
