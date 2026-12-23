@@ -560,8 +560,10 @@ class ChatLoginTests {
 
 				sender.send("/app/chatroom/" + room + "/chat", "야 동", "blocked-workspace");
 				assertThat(sender.next()).contains("CONTENT_NOT_ALLOWED");
-				sender.send(destination, "씨 발", "blocked-meeting");
-				assertThat(sender.next()).contains("CONTENT_NOT_ALLOWED");
+				for (String variant : List.of("ㅆ;발", "씌바", "씨1발")) {
+					sender.send(destination, variant, UUID.randomUUID().toString());
+					assertThat(sender.next()).contains("CONTENT_NOT_ALLOWED");
+				}
 
 				sender.send(destination, "first", "request-1");
 				assertThat(sender.next()).contains(topic, "\"seq\":1", "\"type\":\"CHAT\"");
