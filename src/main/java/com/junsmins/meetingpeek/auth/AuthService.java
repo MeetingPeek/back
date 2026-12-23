@@ -2,6 +2,7 @@ package com.junsmins.meetingpeek.auth;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
@@ -16,6 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class AuthService {
+	private static final Pattern NON_PADDING = Pattern.compile(
+			"[^\\s\\p{Z}\\p{Cf}\u115F\u1160\u3164\uFFA0\u2800\u034F]");
+	private static final Pattern VISIBLE = Pattern.compile("[\\p{L}\\p{N}\\p{P}\\p{S}]");
+
 	private final UserMapper users;
 	private final AccessTokens tokens;
 	private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
@@ -27,11 +32,12 @@ class AuthService {
 
 	@Transactional
 	public AccessTokens.Token signup(int id, String loginId, String password, String nickname) {
+		String normalized = normalizeNickname(nickname);
 		if (password.getBytes(StandardCharsets.UTF_8).length > 72) throw invalid();
 		ContentModeration.requireAllowedName(loginId, "LOGIN_ID_RESERVED", "아이디");
 		ContentModeration.requireAllowedName(nickname, "NICKNAME_RESERVED", "닉네임");
 		try {
-			int changed = users.activate(id, loginId.strip(), passwords.encode(password), nickname.strip());
+			int changed = users.activate(id, loginId.strip(), passwords.encode(password), normalized);
 			if (changed != 1) throw invalidSession();
 		} catch (DuplicateKeyException conflict) {
 			throw new ApiException(HttpStatus.CONFLICT, "LOGIN_ID_ALREADY_EXISTS", "이미 사용 중인 아이디입니다.");
@@ -53,7 +59,25 @@ class AuthService {
 	}
 
 	UserMapper.Profile rename(int id, String nickname) {
-		return users.rename(id, nickname).orElseThrow(AccessTokens::unauthorized);
+		return users.rename(id, normalizeNickname(nickname)).orElseThrow(AccessTokens::unauthorized);
+	}
+
+	static String normalizeNickname(String nickname) {
+		if (nickname == null || nickname.codePoints().anyMatch(Character::isISOControl)) throw invalid();
+
+		// Keep internal spaces and joiners, including ZWJ in emoji sequences.
+		var chars = NON_PADDING.matcher(nickname);
+		int start = -1;
+		int end = 0;
+		boolean visible = false;
+		while (chars.find()) {
+			if (start < 0) start = chars.start();
+			end = chars.end();
+			if (end - start > 100) throw invalid();
+			if (!visible) visible = VISIBLE.matcher(chars.group()).matches();
+		}
+		if (!visible) throw invalid();
+		return nickname.substring(start, end);
 	}
 
 	void changePassword(int id, String currentPassword, String newPassword) {
