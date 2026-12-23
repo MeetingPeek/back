@@ -21,6 +21,10 @@ public final class ContentModeration {
 
 	// English word boundaries keep ordinary substrings such as "assessment" and "document class" usable.
 	private static final String SEPARATOR = "[\\p{Zs}\\p{P}\\p{S}]{0,3}";
+	private static final String KOREAN_BREAK = "[\\p{Zs}\\p{P}\\p{S}\\p{N}]";
+	private static final String KOREAN_SEPARATOR = KOREAN_BREAK + "{0,8}";
+	private static final Pattern SPLIT_JAMO = Pattern.compile(
+			"(?<=[\\u1100-\\u11ff])" + KOREAN_BREAK + "{1,8}(?=[\\u1100-\\u11ff])");
 	private static final Pattern ENGLISH = Pattern.compile("(?<![a-z])(?:"
 			+ english("fuck", "fucked", "fucker", "fuckers", "fucking", "fucks", "motherfucker", "motherfucking",
 					"shit", "shits", "shitty", "bullshit", "dick", "dicks", "dickhead", "bitch", "bitches",
@@ -30,8 +34,9 @@ public final class ContentModeration {
 					"blowjob", "handjob", "dildo", "dildos", "nudes", "orgasm", "masturbate", "masturbation",
 					"erection", "deepthroat", "cumshot", "anal sex", "oral sex", "sex tape")
 			+ "|f[*_]+(?:ck|k)|sh[*_]+t|b[*_]+tch|p[*_]+rn)(?![a-z])");
-	private static final Pattern KOREAN = Pattern.compile("시" + SEPARATOR + "발(?![점역])|" + korean(
-			"씨발", "시발놈", "시발년", "씨팔", "시팔", "씨바", "씨빨", "시빨", "개새끼", "개색기", "개셰끼",
+	private static final Pattern KOREAN = Pattern.compile("시" + KOREAN_SEPARATOR + "발(?![점역])|" + korean(
+			"씨발", "시발놈", "시발년", "씨팔", "시팔", "씨바", "씨빨", "시빨", "씌발", "씌바", "씌팔",
+			"ㅆ발", "ㅆ바", "ㅆ팔", "ㅅ발", "개새끼", "개색기", "개셰끼",
 			"병신", "븅신", "빙신", "미친놈", "미친년", "좆", "좃", "조까", "졷", "지랄", "염병",
 			"존나", "좆나", "좃나", "좆밥", "개년", "쌍년", "쌍놈", "씹새", "씹창", "씹년", "씨부랄",
 			"느금마", "니애미", "애미뒤진", "섹스", "쎅스", "섻스", "섹쓰", "야동", "야짤", "야설",
@@ -56,7 +61,9 @@ public final class ContentModeration {
 
 	public static boolean containsBlockedText(String value) {
 		String normalized = normalize(value);
-		return KOREAN.matcher(normalized).find() || ENGLISH.matcher(normalized).find();
+		// Recompose compatibility jamo when a separator was inserted between the initial and vowel.
+		String korean = Normalizer.normalize(SPLIT_JAMO.matcher(normalized).replaceAll(""), Normalizer.Form.NFKC);
+		return KOREAN.matcher(korean).find() || ENGLISH.matcher(normalized).find();
 	}
 
 	public static ApiException blockedText() {
@@ -72,7 +79,7 @@ public final class ContentModeration {
 		return String.join("|", Arrays.stream(words)
 				.map(ContentModeration::normalize)
 				.map(word -> word.codePoints().mapToObj(cp -> Pattern.quote(Character.toString(cp)))
-						.collect(Collectors.joining(SEPARATOR)))
+						.collect(Collectors.joining(KOREAN_SEPARATOR)))
 				.toList());
 	}
 
