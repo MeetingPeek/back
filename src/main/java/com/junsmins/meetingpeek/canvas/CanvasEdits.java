@@ -53,12 +53,20 @@ public class CanvasEdits {
 			var patch = validate("NOTE".equals(type) ? "MEMO" : type, edit.data(), false);
 			boolean tableLayout = patch.has("cells") || patch.has("columnWidths") || patch.has("rowHeights");
 			Integer baseVersion = patch.has("text") || tableLayout ? requireBaseVersion(edit) : null;
-			if (baseVersion != null && before.version() != baseVersion) throw versionConflict();
+			if (baseVersion != null && before.version() != baseVersion) {
+				boolean textOnly = patch.size() == 1 && patch.has("text");
+				if (!textOnly || baseVersion >= before.version()
+						|| !mapper.onlyPositionChanged(meetingId, id, baseVersion, before.version())) {
+					throw versionConflict();
+				}
+			}
 			if (tableLayout) {
 				var table = json.readValue(before.data(), ObjectNode.class).setAll(patch);
 				validateTableTracks(table);
 			}
-			return requireChanged(mapper.patch(meetingId, id, patch.toString(), baseVersion));
+			// 회의 잠금 안에서 확인한 최신 버전을 저장 조건에 사용한다.
+			Integer expectedVersion = baseVersion == null ? null : before.version();
+			return requireChanged(mapper.patch(meetingId, id, patch.toString(), expectedVersion));
 		});
 	}
 
