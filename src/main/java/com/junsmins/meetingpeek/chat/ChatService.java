@@ -45,8 +45,12 @@ public class ChatService {
 		if (inserted != null) {
 			if (friendId != null) {
 				events.publishEvent(new ChatRoomNotifications.DirectDelivery(friendId, roomId, inserted));
-			} else if (WorkspacePeekWorker.MENTION.matcher(request.content()).find()) {
-				peek.enqueue(inserted.messageId());
+			} else {
+				events.publishEvent(new ChatRoomNotifications.WorkspaceDelivery(roomId, inserted.messageId(),
+						rooms.listMembers(roomId).stream().map(ChatRoom.Member::userId).toList()));
+				if (WorkspacePeekWorker.MENTION.matcher(request.content()).find()) {
+					peek.enqueue(inserted.messageId());
+				}
 			}
 			return new SendResult(ChatEvent.from(inserted), true);
 		}

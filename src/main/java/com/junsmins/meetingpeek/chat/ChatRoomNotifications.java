@@ -17,6 +17,8 @@ public class ChatRoomNotifications {
 
 	private final SimpMessagingTemplate messaging;
 
+	record WorkspaceDelivery(int roomId, int messageId, List<Integer> memberIds) {}
+	record WorkspaceActivity(String type, int chatroomId, int messageId) {}
 	record DirectDelivery(int recipient, int roomId, ChatMessage message) {}
 	record DirectMessageReceived(String type, int chatroomId, int senderUserId, int messageId, String content,
 			OffsetDateTime at) {}
@@ -24,10 +26,23 @@ public class ChatRoomNotifications {
 	record DirectChatRead(String type, int chatroomId, int messageId, long unreadCount) {}
 
 	@TransactionalEventListener
+	public void send(WorkspaceDelivery event) {
+		var activity = new WorkspaceActivity("WORKSPACE_MESSAGE_POSTED", event.roomId(), event.messageId());
+		for (int userId : event.memberIds()) {
+			messaging.convertAndSendToUser(Integer.toString(userId), QUEUE, activity);
+		}
+	}
+
+	@TransactionalEventListener
 	public void send(DirectDelivery event) {
+		sendDirect("DIRECT_MESSAGE_RECEIVED", event.recipient(), event);
+		sendDirect("DIRECT_MESSAGE_SENT", event.message().senderId(), event);
+	}
+
+	private void sendDirect(String type, int userId, DirectDelivery event) {
 		var message = event.message();
-		messaging.convertAndSendToUser(Integer.toString(event.recipient()), QUEUE,
-				new DirectMessageReceived("DIRECT_MESSAGE_RECEIVED", event.roomId(), message.senderId(),
+		messaging.convertAndSendToUser(Integer.toString(userId), QUEUE,
+				new DirectMessageReceived(type, event.roomId(), message.senderId(),
 						message.messageId(), message.content(), message.createdAt()));
 	}
 
