@@ -50,6 +50,17 @@ interface MeetingEventMapper {
 	@Options(flushCache = Options.FlushCachePolicy.TRUE)
 	Element element(@Param("meetingId") int meetingId, @Param("elementId") int elementId);
 
+	record SourceEvent(String type, long seq) {}
+
+	@Select("""
+			SELECT c.type, e.sequence_no
+			FROM event e JOIN canvas_element c USING (meeting_id, element_id)
+			WHERE e.meeting_id = #{meetingId} AND e.element_id = #{elementId} AND e.sequence_no <= #{until}
+			ORDER BY e.sequence_no DESC LIMIT 1
+			""")
+	SourceEvent sourceEvent(@Param("meetingId") int meetingId, @Param("elementId") int elementId,
+			@Param("until") long until);
+
 	// 회의 행을 잠근 뒤 별도 SQL에서 직전 커밋까지 읽는다. 롤백된 번호는 소비하지 않는다.
 	@Select(value = """
 			INSERT INTO event (meeting_id, sequence_no, type, user_id, element_id, meeting_chat_id, payload, created_at,

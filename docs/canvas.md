@@ -76,6 +76,7 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 {"type":"ELEMENT_UPDATE","clientOperationId":"a2","elementId":7,"data":{"x":20}}
 {"type":"ELEMENT_UPDATE","clientOperationId":"a3","elementId":7,"baseVersion":1,"data":{"text":"확정 안건"}}
 {"type":"ELEMENT_DELETE","clientOperationId":"a4","elementId":7,"baseVersion":2}
+{"type":"ELEMENT_CREATE","clientOperationId":"a5","elementType":"MEMO","data":{"text":"안건"},"restoredFrom":{"elementId":12,"seq":40}}
 ```
 
 - 생성 결과의 event.el이 실제 elementId다. 생성 확인 후 수정·삭제한다. 위치 등 본문 이외의 속성은 서버 순번이 늦은 값으로 덮고 나머지는 유지한다.
@@ -87,6 +88,17 @@ data는 JSON 객체다. DB의 JSONB를 문자열로 한 번 더 감싸지 않는
 - columnWidths와 rowHeights는 양수 배열이며 항목 수는 표의 열·행 수와 같다. 빠졌거나 빈 배열이면 균등하게 나눈다. 전체 표의 크기를 바꿔도 각 열과 행의 상대적인 크기는 유지된다.
 - 응답은 {meetingId, clientOperationId, event, error}다. 성공 시 event를 방송과 같은 sync.receive에 넣고 seq로 중복을 걸러낸다. 실패 시 error.code와 error.message를 확인한다. 삭제된 요소는 ERR_ELEMENT_DELETED다. STOMP에서는 HTTP 상태 대신 오류 코드를 쓴다.
 - clientOperationId는 영문·숫자·밑줄·하이픈 1~100자다. 같은 회의·사용자의 동일 요청 재시도는 기존 결과만 돌려준다. 같은 키로 내용을 바꾸면 ERR_OPERATION_REUSED다. 미확인 작업은 재연결 후 같은 키와 본문으로 다시 보낸다.
+
+### 복원 출처 기록
+
+요소를 복원할 때는 `ELEMENT_CREATE`의 `data`와 같은 단계에 선택 필드 `restoredFrom`을 보낸다. 서버는 요청의 `data`로 새 요소를 만들고 생성 이벤트에만 출처를 기록한다. 생략하면 기존 생성과 같다.
+
+- `elementId`는 같은 회의에 있는 원본의 ID로 1 이상이어야 한다. 삭제된 원본도 허용한다. 종류는 대소문자를 구분하지 않고 예전 `NOTE`는 `MEMO`로 비교한다.
+- `seq`는 1 이상의 회의 순번이다. 현재로 가져오기는 보고 있던 순번, 버린 아이디어 복원은 삭제 순번을 보낸다. 실행 취소와 다시 실행은 생략한다.
+- 서버는 해당 순번 이하의 마지막 원본 이벤트 순번을 저장한다. 예시의 40번이 채팅이고 당시 원본의 마지막 변경이 38번이면 38을 기록한다. 생략하면 삭제를 포함한 최신 원본 이벤트를 사용한다. 재전송 시에는 처음 확정한 결과를 반환한다.
+- 원본을 찾을 수 없거나 종류가 다르거나 해당 시점까지 원본 이벤트가 없으면 `INVALID_REQUEST`로 거절한다. 잘못된 ID·순번이나 수정·삭제 요청의 `restoredFrom`도 같은 오류로 처리하며 요소와 이벤트를 저장하지 않는다.
+
+### 커서와 펜 미리보기
 
 ```jsonl
 {"type":"CURSOR","points":[[100,80]]}

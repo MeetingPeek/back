@@ -25,6 +25,7 @@ public class MeetingEventLog {
 	// 소켓 전송은 @TransactionalEventListener(AFTER_COMMIT)에서만 처리한다.
 	public record Appended(int meetingId, MeetingEvent event) {}
 	public record Operation(String id, String body) {}
+	public record RestoredFrom(Integer elementId, Long seq) {}
 
 	private static final Set<String> TYPES = Set.of("MEMO", "TEXT", "TABLE", "RECT", "ELLIPSE", "DIAMOND", "ARROW", "STROKE");
 	private final MeetingEventMapper mapper;
@@ -64,12 +65,13 @@ public class MeetingEventLog {
 
 	@Transactional
 	public MeetingEvent createElement(int meetingId, int userId, IntSupplier insertElement) {
-		return writeElement(meetingId, userId, null, null, insertElement);
+		return writeElement(meetingId, userId, null, null, null, insertElement);
 	}
 
 	// 회의 잠금 뒤 중복을 먼저 판별해야 삭제 재시도도 원래 성공 응답을 받는다.
 	@Transactional
-	public MeetingEvent writeElement(int meetingId, int userId, Operation op, Integer elementId, IntSupplier save) {
+	public MeetingEvent writeElement(int meetingId, int userId, Operation op, Integer elementId,
+			RestoredFrom restoredFrom, IntSupplier save) {
 		int roomId = lock(meetingId, userId);
 		if (op != null) {
 			Long seq = mapper.previousOperation(meetingId, userId, op);
@@ -78,16 +80,31 @@ public class MeetingEventLog {
 				return event(mapper.range(meetingId, seq - 1, seq, 1).getFirst());
 			}
 		}
-		var saved = elementId == null ? create(meetingId, userId, save.getAsInt(), op)
+		var saved = elementId == null ? create(meetingId, userId, save, op, restoredFrom)
 				: change(meetingId, userId, elementId, save::getAsInt, op);
 		activity.changed(roomId, userId);
 		return saved;
 	}
 
-	private MeetingEvent create(int meetingId, int userId, int id, Operation op) {
+	private MeetingEvent create(int meetingId, int userId, IntSupplier save, Operation op, RestoredFrom from) {
+		var source = from == null ? null : sourceEvent(meetingId, from);
+		int id = save.getAsInt();
 		var row = mapper.element(meetingId, id);
 		if (row == null || row.deleted() || row.version() != 0) throw invalid();
-		return append(meetingId, userId, "ELEMENT_CREATE", id, null, snapshot(row), op);
+		var payload = snapshot(row);
+		if (source != null) {
+			if (!elementType(source.type()).equals(elementType(row.type()))) throw invalid();
+			payload.putObject("restoredFrom").put("elementId", from.elementId()).put("seq", source.seq());
+		}
+		return append(meetingId, userId, "ELEMENT_CREATE", id, null, payload, op);
+	}
+
+	private MeetingEventMapper.SourceEvent sourceEvent(int meetingId, RestoredFrom from) {
+		long until = from.seq() == null ? Long.MAX_VALUE : from.seq();
+		if (from.elementId() == null || from.elementId() < 1 || until < 1) throw invalid();
+		var source = mapper.sourceEvent(meetingId, from.elementId(), until);
+		if (source == null) throw invalid();
+		return source;
 	}
 
 	// 변경 전후를 DB에서 읽어 당시 상태를 보존한다. 삭제는 deleted_at을 설정하는 방식이다.
@@ -124,10 +141,15 @@ public class MeetingEventLog {
 		return append(meetingId, userId, "ELEMENT_UPDATE", elementId, null, payload, op);
 	}
 
-	private ObjectNode snapshot(MeetingEventMapper.Element row) {
-		String type = row.type().toUpperCase(Locale.ROOT);
+	private String elementType(String raw) {
+		String type = raw.toUpperCase(Locale.ROOT);
 		if (type.equals("NOTE")) type = "MEMO";
 		if (!TYPES.contains(type)) throw invalid();
+		return type;
+	}
+
+	private ObjectNode snapshot(MeetingEventMapper.Element row) {
+		String type = elementType(row.type());
 		ObjectNode result = json.createObjectNode().put("type", type).put("version", row.version());
 		result.set("data", data(row));
 		return result;

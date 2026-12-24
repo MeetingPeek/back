@@ -8,6 +8,7 @@ import com.junsmins.meetingpeek.common.ContentModeration;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import com.junsmins.meetingpeek.event.MeetingEventLog.RestoredFrom;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -25,7 +26,13 @@ public class CanvasEdits {
 
 	public record Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Integer baseVersion,
-			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean undoCreate) {
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean undoCreate,
+			@JsonInclude(JsonInclude.Include.NON_NULL) RestoredFrom restoredFrom) {
+		public Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
+				Integer baseVersion, Boolean undoCreate) {
+			this(clientOperationId, type, elementId, elementType, data, baseVersion, undoCreate, null);
+		}
+
 		public Edit(String clientOperationId, String type, Integer elementId, String elementType, ObjectNode data,
 				Integer baseVersion) {
 			this(clientOperationId, type, elementId, elementType, data, baseVersion, null);
@@ -44,12 +51,12 @@ public class CanvasEdits {
 		if (Boolean.TRUE.equals(edit.undoCreate()) && !delete) throw invalid();
 		if (create) {
 			if (edit.elementId() != null || edit.elementType() == null || edit.baseVersion() != null) throw invalid();
-		} else if (edit.elementId() == null || edit.elementId() < 1 || edit.elementType() != null) {
+		} else if (edit.restoredFrom() != null || edit.elementId() == null || edit.elementId() < 1 || edit.elementType() != null) {
 			throw invalid();
 		}
 		if (delete ? edit.data() != null : edit.data() == null) throw invalid();
 		var op = new MeetingEventLog.Operation(edit.clientOperationId(), json.writeValueAsString(edit));
-		return log.writeElement(meetingId, userId, op, edit.elementId(), () -> {
+		return log.writeElement(meetingId, userId, op, edit.elementId(), edit.restoredFrom(), () -> {
 			if (create) {
 				var data = validate(edit.elementType(), edit.data(), true);
 				return mapper.insert(meetingId, edit.elementType(), data.toString());
