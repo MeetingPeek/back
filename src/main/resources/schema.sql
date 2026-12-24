@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS meeting (
 -- 기존 회의의 작성자는 알 수 없으므로 NULL로 남긴다.
 ALTER TABLE meeting ADD COLUMN IF NOT EXISTS creator_id INT REFERENCES users (user_id) ON DELETE SET NULL;
 ALTER TABLE meeting ADD COLUMN IF NOT EXISTS minutes TEXT;
+ALTER TABLE meeting ADD COLUMN IF NOT EXISTS agents_ended_at TIMESTAMPTZ;
 
 -- 회의 채팅방 (회의 ID를 그대로 씀)
 CREATE TABLE IF NOT EXISTS meeting_chat (
@@ -216,6 +217,11 @@ CREATE TABLE IF NOT EXISTS meeting_agent_invite (
 -- 초기 버전의 REVOKED 행과 제약도 기존 초대를 보존한 채 전환한다.
 ALTER TABLE meeting_agent_invite DROP CONSTRAINT IF EXISTS meeting_agent_invite_status_check;
 UPDATE meeting_agent_invite SET status = 'REMOVED' WHERE status = 'REVOKED';
+-- 기존 5분 기한이 지난 미사용 링크는 되살리지 않는다.
+UPDATE meeting_agent_invite SET claim_expires_at = expires_at
+WHERE mode = 'BROWSER' AND expires_at > statement_timestamp()
+  AND (status = 'CONNECTED' OR (status = 'PENDING' AND claim_expires_at > statement_timestamp()))
+  AND claim_expires_at IS DISTINCT FROM expires_at;
 ALTER TABLE meeting_agent_invite ADD CONSTRAINT meeting_agent_invite_status_check
     CHECK (status IN ('PENDING', 'CONNECTED', 'LEFT', 'REMOVED', 'EXPIRED'));
 CREATE INDEX IF NOT EXISTS meeting_agent_room_idx ON meeting_agent_invite (meeting_id, owner_user_id);

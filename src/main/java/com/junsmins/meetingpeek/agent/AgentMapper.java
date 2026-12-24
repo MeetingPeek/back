@@ -23,7 +23,7 @@ interface AgentMapper {
 			""")
 	Integer lockWorkspace(int meetingId);
 
-	@Select("SELECT meeting_id, title FROM meeting WHERE meeting_id = #{meetingId} FOR UPDATE")
+	@Select("SELECT meeting_id, title FROM meeting WHERE meeting_id = #{meetingId} AND agents_ended_at IS NULL FOR UPDATE")
 	Meeting lockMeeting(int meetingId);
 
 	@Select("""
@@ -49,7 +49,7 @@ interface AgentMapper {
 			                                 role_prompt, token_hash, expires_at, claim_expires_at)
 			VALUES (#{meetingId}, #{userId}, #{req.serviceName}, #{req.mode}, #{req.readOnly},
 			        coalesce(#{req.rolePrompt}, ''), #{hash}, statement_timestamp() + interval '2 hours',
-			        CASE WHEN #{req.mode} = 'BROWSER' THEN statement_timestamp() + interval '5 minutes' END)
+			        CASE WHEN #{req.mode} = 'BROWSER' THEN statement_timestamp() + interval '2 hours' END)
 			RETURNING invite_id
 			""", affectData = true)
 	@Options(flushCache = Options.FlushCachePolicy.TRUE)
@@ -75,7 +75,7 @@ interface AgentMapper {
 
 	@Update("""
 			UPDATE meeting_agent_invite SET mode = 'BROWSER', token_hash = #{hash},
-			       claim_expires_at = clock_timestamp() + interval '5 minutes' WHERE invite_id = #{id}
+			       claim_expires_at = expires_at WHERE invite_id = #{id}
 			""")
 	void switchMode(int id, String hash);
 
@@ -84,6 +84,20 @@ interface AgentMapper {
 			WHERE invite_id = #{id}
 			""")
 	void revoke(int id);
+
+	@Update("UPDATE meeting SET agents_ended_at = clock_timestamp() WHERE meeting_id = #{meetingId}")
+	void endParticipation(int meetingId);
+
+	@Select(value = """
+			WITH removed AS (
+			    UPDATE meeting_agent_invite SET status = 'REMOVED', revoked_at = clock_timestamp()
+			    WHERE meeting_id = #{meetingId} AND status IN ('PENDING', 'CONNECTED')
+			    RETURNING invite_id, joined_at
+			)
+			SELECT invite_id FROM removed WHERE joined_at IS NOT NULL
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE)
+	List<Integer> revokeAll(int meetingId);
 
 	String KEY = """
 			<choose><when test="session">session_token_hash</when><otherwise>token_hash</otherwise></choose> = #{hash}
@@ -95,7 +109,7 @@ interface AgentMapper {
 	Invite authenticate(boolean session, String hash);
 
 	@Update("""
-			UPDATE meeting_agent_invite SET status = 'CONNECTED', joined_at = clock_timestamp(),
+			UPDATE meeting_agent_invite SET status = 'CONNECTED', joined_at = coalesce(joined_at, clock_timestamp()),
 			       last_seen_at = clock_timestamp(), session_token_hash = #{hash} WHERE invite_id = #{id}
 			""")
 	void connect(int id, String hash);

@@ -127,12 +127,13 @@ class AgentParticipationTests {
 	}
 
 	@Test
-	void switchRotatesAndOnlyOneClaimWins() throws Exception {
+	void switchKeepsExpiryAndConcurrentClaimsLeaveOneValidSession() throws Exception {
 		var row = invite("API", true);
 		String path = base + "/" + row.get("inviteId").asInt() + "/switch-to-browser";
 		var browser = body(mvc.perform(post(path).header("Authorization", auth(owner))).andExpect(status().isOk()));
 		mvc.perform(get(base).header("Authorization", auth(owner)))
 				.andExpect(jsonPath("$.items[0].claimExpiresAt").value(browser.get("claimExpiresAt").asString()));
+		assertThat(browser.get("claimExpiresAt")).isEqualTo(row.get("expiresAt"));
 		String token = browser.get("token").asString();
 		agent("join", row.get("token").asString()).andExpect(status().isUnauthorized());
 		agent("join", token).andExpect(status().isForbidden());
@@ -140,17 +141,78 @@ class AgentParticipationTests {
 			Callable<ResultActions> claim = () -> agent("web/claim", token);
 			var first = pool.submit(claim);
 			var second = pool.submit(claim);
-			var a = first.get();
-			var b = second.get();
-			boolean won = a.andReturn().getResponse().getStatus() == 200;
-			(won ? b : a).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AGENT_INVITE_ALREADY_CLAIMED"));
-			String session = body((won ? a : b).andExpect(status().isOk())).get("sessionToken").asString();
+			String a = body(first.get().andExpect(status().isOk())).get("sessionToken").asString();
+			String b = body(second.get().andExpect(status().isOk())).get("sessionToken").asString();
+			assertThat(a).isNotEqualTo(b);
+			boolean aActive = events(a).andReturn().getResponse().getStatus() == 200;
+			String session = aActive ? a : b;
+			events(session).andExpect(status().isOk());
+			events(aActive ? b : a).andExpect(status().isUnauthorized());
 			assertThat(session).matches("mps_[A-Za-z0-9_-]{43}");
 			agent("leave", token).andExpect(status().isForbidden());
 			send(session, "1").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AGENT_READ_ONLY"));
 			agent("leave", session).andExpect(status().isNoContent());
 			agent("leave", session).andExpect(status().isUnauthorized());
+			agent("web/claim", token).andExpect(status().isUnauthorized());
 		}
+	}
+
+	private ResultActions events(String session) throws Exception {
+		return mvc.perform(get("/api/agent/events").header("X-Agent-Token", session));
+	}
+
+	private String claim(String token) throws Exception {
+		return body(agent("web/claim", token).andExpect(status().isOk())).get("sessionToken").asString();
+	}
+
+	@Test
+	void reconnectRotatesSessionWithoutMovingJoinOrExpiry() throws Exception {
+		var row = invite("BROWSER", false);
+		assertThat(row.get("claimExpiresAt")).isEqualTo(row.get("expiresAt"));
+		assertThat(db.queryForObject("""
+				SELECT expires_at - created_at BETWEEN interval '119 minutes' AND interval '121 minutes'
+				FROM meeting_agent_invite WHERE meeting_id = ?
+				""", Boolean.class, meeting)).isTrue();
+		String token = row.get("token").asString();
+		String first = claim(token);
+		db.update("""
+				UPDATE meeting_agent_invite SET last_seen_at = now() - interval '15 minutes',
+				joined_at = now() - interval '15 minutes' WHERE meeting_id = ?
+				""", meeting);
+		String second = claim(token);
+		events(first).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AGENT_INVALID_TOKEN"));
+		send(first, "old").andExpect(status().isUnauthorized());
+		agent("leave", first).andExpect(status().isUnauthorized());
+		events(second).andExpect(status().isOk());
+		assertThat(db.queryForObject("""
+				SELECT last_seen_at - joined_at >= interval '15 minutes' FROM meeting_agent_invite WHERE meeting_id = ?
+				""", Boolean.class, meeting)).isTrue();
+		mvc.perform(get(base).header("Authorization", auth(owner)))
+				.andExpect(jsonPath("$.items[0].expiresAt").value(row.get("expiresAt").asString()));
+		db.update("UPDATE meeting_agent_invite SET expires_at = now(), claim_expires_at = now() WHERE meeting_id = ?", meeting);
+		events(second).andExpect(status().isUnauthorized());
+		agent("web/claim", token).andExpect(status().isUnauthorized());
+	}
+
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {"owner", "host", "delete", "end"})
+	void terminationBlocksSessionAndLink(String action) throws Exception {
+		var row = invite("BROWSER", false);
+		String token = row.get("token").asString();
+		String session = claim(token);
+		switch (action) {
+			case "delete" -> meetings.delete(room, meeting, host);
+			case "end" -> {
+				mvc.perform(post(base + "/end").header("Authorization", auth(owner))).andExpect(status().isForbidden());
+				events(session).andExpect(status().isOk());
+				mvc.perform(post(base + "/end").header("Authorization", auth(host))).andExpect(status().isNoContent());
+				create("BROWSER", false).andExpect(status().isForbidden());
+			}
+			default -> mvc.perform(delete(base + "/" + row.get("inviteId").asInt())
+					.header("Authorization", auth(action.equals("owner") ? owner : host))).andExpect(status().isNoContent());
+		}
+		events(session).andExpect(status().isUnauthorized());
+		agent("web/claim", token).andExpect(status().isUnauthorized());
 	}
 
 	@Test

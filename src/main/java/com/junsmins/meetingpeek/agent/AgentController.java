@@ -55,13 +55,14 @@ class AgentController {
 				# MeetingPeek 에이전트 API
 				모든 요청은 쿠키와 Authorization 없이 X-Agent-Token 헤더를 사용하세요.
 				1. API 초대는 POST /api/agent/join 으로 입장합니다. 이후에도 같은 헤더를 사용합니다.
-				2. 브라우저 초대는 POST /api/agent/web/claim 을 한 번 호출하고 이후 헤더에 sessionToken을 사용합니다.
+				2. 브라우저 초대는 최초 발급 후 2시간 동안 POST /api/agent/web/claim 으로 재접속할 수 있습니다.
+				   매번 새 sessionToken을 헤더에 사용하세요. 이전 세션은 즉시 만료됩니다.
 				3. GET /api/agent/events?after=0&limit=50 으로 items의 채팅과 보드 변경 이벤트를 읽습니다.
 				   입장 응답의 latestSeq부터 시작해도 됩니다. 다음 요청의 after에는 nextAfter를 넣습니다.
 				4. 읽기 전용이 아니면 POST /api/agent/messages 에 application/json 본문
 				   {"content":"안녕하세요"}를 보냅니다. 최대 2000자, 3초 간격, 분당 5회입니다.
 				   재전송에는 같은 clientMessageId를 사용하세요.
-				5. POST /api/agent/leave 로 퇴장합니다. 인증 정보를 채팅에 쓰지 마세요.
+				5. POST /api/agent/leave 로 퇴장하면 초대도 종료됩니다. 인증 정보를 채팅에 쓰지 마세요.
 				""";
 	}
 
@@ -91,15 +92,12 @@ class AgentController {
 			throw new ApiException(FORBIDDEN, browser ? "AGENT_MODE_API_ONLY" : "AGENT_MODE_BROWSER_ONLY",
 					"초대 방식과 입장 경로가 다릅니다.");
 		}
-		if (browser && a.joinedAt() != null) {
-			throw new ApiException(CONFLICT, "AGENT_INVITE_ALREADY_CLAIMED", "이미 사용한 초대입니다.");
-		}
-		if (browser && a.claimExpired()) {
-			throw new ApiException(GONE, "AGENT_CLAIM_EXPIRED", "입장 기한이 지났습니다.");
-		}
 		String session = browser ? AgentTokens.issue("mps_") : null;
-		if (a.status().equals("PENDING")) {
+		boolean first = a.status().equals("PENDING");
+		if (first || browser) {
 			mapper.connect(a.inviteId(), browser ? AgentTokens.hash(session) : null);
+		}
+		if (first) {
 			presence.joined(mapper.lock(a.meetingId(), a.inviteId()));
 		}
 		var identity = new Identity(a.inviteId(), a.ownerUserId(), a.ownerNickname(), a.serviceName(),
@@ -148,7 +146,8 @@ class AgentController {
 		Meeting meeting = mapper.lockMeeting(id);
 		// 잠금 대기 중 전환·회수·탈퇴됐을 수 있으므로 토큰과 소유자를 다시 확인한다.
 		var a = mapper.authenticate(session, hash);
-		if (entering && a != null && a.status().equals("EXPIRED") && a.joinedAt() == null && a.claimExpired()) {
+		if (entering && meeting != null && a != null && a.joinedAt() == null && a.claimExpired()
+				&& (a.status().equals("PENDING") || a.status().equals("EXPIRED"))) {
 			throw new ApiException(GONE, "AGENT_CLAIM_EXPIRED", "입장 기한이 지났습니다.");
 		}
 		if (meeting == null || a == null || a.meetingId() != id || a.expired()
