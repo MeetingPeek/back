@@ -7,13 +7,22 @@ CREATE TABLE IF NOT EXISTS users (
     user_id       INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     nickname      VARCHAR(100),                           -- 가입 완료 시 필수
     login_id      VARCHAR(64)  UNIQUE,                    -- 가입 완료 시 필수
-    password_hash VARCHAR(255),                           -- BCrypt 해시, 가입 완료 시 필수
-    google_sub    VARCHAR(255) NOT NULL UNIQUE,           -- Google OAuth 고유 식별자
+    password_hash VARCHAR(255),                           -- BCrypt 해시, Google 전용 계정은 NULL
+    google_sub    VARCHAR(255) UNIQUE,           -- Google OAuth 고유 식별자
     email         VARCHAR(255),
     status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING', -- PENDING / ACTIVE / WITHDRAWN
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     last_seen_at  TIMESTAMPTZ                             -- 마지막 접속 시각 (F-026)
 );
+
+ALTER TABLE users ALTER COLUMN google_sub DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS auth_attempt (
+    attempt_key TEXT PRIMARY KEY,
+    attempts INT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_attempt_expiry ON auth_attempt (expires_at);
 
 -- 로그아웃한 JWT의 식별자만 만료까지 차단합니다.
 CREATE TABLE IF NOT EXISTS revoked_access_token (

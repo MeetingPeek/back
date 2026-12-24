@@ -13,14 +13,35 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface UserMapper {
 
-	record Profile(int userId, String loginId, String nickname) {}
-	record GoogleAccount(int userId, String status) {}
-	record Login(int userId, String passwordHash) {}
+	record Profile(int userId, String loginId, String nickname, boolean hasPassword) {}
+	record GoogleAccount(int userId, String status, String loginId) {}
+	record Login(int userId, String passwordHash, boolean linked) {}
+	record Pending(String googleSub, String email) {}
+
+	@Select(value = """
+			INSERT INTO users (login_id, password_hash, nickname, status)
+			VALUES (#{loginId}, #{hash}, #{nickname}, 'ACTIVE') RETURNING user_id
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	int createLocal(String loginId, String hash, String nickname);
+
+	@Select(value = """
+			DELETE FROM users WHERE user_id=#{id} AND status='PENDING' AND google_sub IS NOT NULL
+			RETURNING google_sub, email
+			""", affectData = true)
+	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+	Optional<Pending> takePending(int id);
+
+	@Update("""
+			UPDATE users SET google_sub=#{pending.googleSub}, email=#{pending.email}
+			WHERE user_id=#{id} AND status='ACTIVE' AND google_sub IS NULL
+			""")
+	int linkGoogle(int id, Pending pending);
 
 	@Select(value = """
 			INSERT INTO users (google_sub, email) VALUES (#{sub}, #{email})
 			ON CONFLICT (google_sub) DO UPDATE SET email = EXCLUDED.email
-			RETURNING user_id, status
+			RETURNING user_id, status, login_id
 			""", affectData = true)
 	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
 	GoogleAccount upsertGoogleAccount(@Param("sub") String sub, @Param("email") String email);
@@ -32,15 +53,19 @@ public interface UserMapper {
 	int activate(@Param("userId") int userId, @Param("loginId") String loginId,
 			@Param("passwordHash") String passwordHash, @Param("nickname") String nickname);
 
-	@Select("SELECT user_id, password_hash FROM users WHERE login_id=#{loginId} AND status='ACTIVE'")
-	Optional<Login> findLogin(@Param("loginId") String loginId);
+	@Select("""
+			SELECT user_id, password_hash, google_sub IS NOT NULL AS linked FROM users
+			WHERE login_id IN (#{loginId}, #{normalized}) AND status='ACTIVE'
+			ORDER BY login_id=#{loginId} DESC LIMIT 1 FOR UPDATE
+			""")
+	Optional<Login> findLogin(String loginId, String normalized);
 
-	@Select("SELECT user_id, login_id, nickname FROM users WHERE user_id=#{userId} AND status='ACTIVE'")
+	@Select("SELECT user_id, login_id, nickname, password_hash IS NOT NULL AS has_password FROM users WHERE user_id=#{userId} AND status='ACTIVE'")
 	Optional<Profile> findProfile(@Param("userId") int userId);
 
 	@Select(value = """
 			UPDATE users SET nickname=#{nickname} WHERE user_id=#{userId} AND status='ACTIVE'
-			RETURNING user_id, login_id, nickname
+			RETURNING user_id, login_id, nickname, password_hash IS NOT NULL AS has_password
 			""", affectData = true)
 	@Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
 	Optional<Profile> rename(@Param("userId") int userId, @Param("nickname") String nickname);

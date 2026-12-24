@@ -86,12 +86,26 @@ class AuthController {
 		}
 	}
 
-	record Signup(@NotBlank @Size(max=64) String loginId, @NotBlank @Size(max=72) String password,
-			String nickname) {}
+	record Signup(String loginId, String password, String nickname) {}
 	record Login(@NotBlank @Size(max=64) String loginId, @NotBlank @Size(max=72) String password) {}
 
+	@PostMapping("/signup/local")
+	ResponseEntity<AccessTokens.Token> local(@RequestBody Signup body, HttpServletRequest request) {
+		authService.checkSignupLimit(request.getRemoteAddr());
+		return token(201, authService.signup(null, body.loginId(), body.password(), body.nickname()));
+	}
+
+	@PostMapping("/login/google/link")
+	ResponseEntity<AccessTokens.Token> link(@Valid @RequestBody Login body, HttpServletRequest request) {
+		HttpSession session = request.getSession(false);
+		if (session == null || !(session.getAttribute("signupId") instanceof Integer id)) throw AuthService.invalidSession();
+		var result = authService.link(id, body.loginId(), body.password());
+		session.invalidate();
+		return token(200, result);
+	}
+
 	@PostMapping("/signup")
-	ResponseEntity<AccessTokens.Token> signup(@Valid @RequestBody Signup body, HttpServletRequest request) {
+	ResponseEntity<AccessTokens.Token> signup(@RequestBody Signup body, HttpServletRequest request) {
 		HttpSession session = request.getSession(false);
 		if (session == null || !(session.getAttribute("signupId") instanceof Integer id)) throw AuthService.invalidSession();
 		var result = authService.signup(id, body.loginId(), body.password(), body.nickname());

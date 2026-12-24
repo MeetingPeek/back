@@ -474,7 +474,7 @@ class ChatLoginTests {
 
 	@Test
 	void logoutBlocksOnlyTheRevokedLoginOnHttpAndLiveSockets() throws Exception {
-		String login = UUID.randomUUID().toString();
+		String login = UUID.randomUUID().toString().substring(0, 20);
 		int id = auth.google(new GoogleIdentity.Identity(login, "chat@example.org", true)).userId();
 		Integer room = null;
 		String revokedId = null;

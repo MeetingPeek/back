@@ -58,7 +58,7 @@ class FriendApiTests {
 	private User a, b, c;
 
 	private User user(String nickname) {
-		String login = UUID.randomUUID().toString();
+		String login = UUID.randomUUID().toString().substring(0, 20);
 		int id = auth.google(new GoogleIdentity.Identity(login, "friend@example.org", true)).userId();
 		return new User(id, login, "Bearer " + auth.signup(id, login, "test-password", nickname).accessToken());
 	}

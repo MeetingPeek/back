@@ -3,6 +3,9 @@ package com.junsmins.meetingpeek.auth;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
 
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
@@ -12,6 +15,9 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
@@ -22,6 +28,7 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
@@ -130,7 +137,7 @@ class AuthTests {
 				.content(json.writeValueAsString(java.util.Map.of("nickname", "  " + name + " "))))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value(name))
 				.andExpect(jsonPath("$.userId").value(fixtures.userId())).andExpect(jsonPath("$.loginId").value("auth-test"))
-				.andExpect(jsonPath("$.length()").value(3)).andReturn().getResponse();
+				.andExpect(jsonPath("$.hasPassword").value(true)).andReturn().getResponse();
 		mvc.perform(get(BASE + "/me").header("Authorization", header))
 				.andExpect(content().bytes(updated.getContentAsByteArray()));
 	}
@@ -252,5 +259,134 @@ class AuthTests {
 		var session = callback("another-sub", "/signup");
 		mvc.perform(post(BASE + "/signup").session(session).contentType("application/json").content(FORM))
 				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("LOGIN_ID_ALREADY_EXISTS"));
+	}
+
+	@Autowired JdbcTemplate db;
+
+	private ResultActions submit(String path, MockHttpSession session, String body) throws Exception {
+		var request = post(BASE + path).contentType("application/json").content(body);
+		if (session != null) request.session(session);
+		return mvc.perform(request);
+	}
+
+	private String bearer(ResultActions result) throws Exception {
+		var response = result.andExpect(status().isCreated()).andReturn().getResponse();
+		return "Bearer " + json.readTree(response.getContentAsByteArray()).get("accessToken").asString();
+	}
+
+	@Test
+	@Sql({"/schema.sql", "/schema.sql"})
+	void localSignupAndLegacyLogin() throws Exception {
+		String header = bearer(submit("/signup/local", null, FORM.replace("auth-test", "AUTH-test")));
+		mvc.perform(get(BASE + "/me").header("Authorization", header))
+				.andExpect(jsonPath("$.loginId").value("auth-test")).andExpect(jsonPath("$.hasPassword").value(true));
+		assertThat(db.queryForObject("SELECT google_sub IS NULL AND email IS NULL FROM users WHERE login_id='auth-test'",
+				Boolean.class)).isTrue();
+		db.update("UPDATE users SET login_id='한글' WHERE login_id='auth-test'");
+		submit("/login", null, FORM.replace("auth-test", "한글")).andExpect(status().isOk());
+		mvc.perform(delete(BASE + "/me").header("Authorization", header)).andExpect(status().isNoContent());
+	}
+
+	@Test
+	void signupBoundaries() throws Exception {
+		var session = callback("auth-test-sub", "/signup");
+		for (String path : new String[]{"/signup", "/signup/local"}) {
+			for (String id : new String[]{"abc", "a".repeat(21), "한글아이디", " abc", "ab c"}) {
+				submit(path, session, FORM.replace("auth-test", id)).andExpect(status().isBadRequest())
+						.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+			}
+			for (String password : new String[]{"", "1234567", "a".repeat(73), "한2345678", "1234 678"}) {
+				submit(path, session, FORM.replace("test-pass-1234", password)).andExpect(status().isBadRequest());
+			}
+		}
+		submit("/signup/local", null, FORM.replace("\"test-pass-1234\"", "null")).andExpect(status().isBadRequest());
+		submit("/signup/local", null, FORM.replace("auth-test", "!ab~").replace("test-pass-1234", "!234567~"))
+				.andExpect(status().isCreated());
+		submit("/signup", session, FORM.replace("auth-test", "a".repeat(20)).replace("test-pass-1234", "z".repeat(72)))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
+	void googleOnlyCanWithdrawAndSignUpAgain() throws Exception {
+		for (String password : new String[]{"", ",\"password\":null"}) {
+			var session = callback("auth-test-sub", "/signup");
+			String header = bearer(submit("/signup", session, "{\"loginId\":\"auth-test\",\"nickname\":\"지호\"" + password + "}"));
+			mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(jsonPath("$.hasPassword").value(false));
+			submit("/login", null, FORM).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+			mvc.perform(patch(BASE + "/me/password").header("Authorization", header).contentType("application/json")
+					.content("{\"currentPassword\":\"abc\",\"newPassword\":\"12345678\"}"))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CURRENT_PASSWORD"));
+			mvc.perform(delete(BASE + "/me").header("Authorization", header)).andExpect(status().isNoContent());
+		}
+	}
+
+	@Test
+	void linkRequiresCredentialsAndRetainsPendingOnFailure() throws Exception {
+		String path = "/login/google/link";
+		submit(path, null, FORM).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("SIGNUP_SESSION_INVALID"));
+		String header = "Bearer " + signup();
+		var session = callback("another-sub", "/signup");
+		submit(path, session, FORM.replace("test-pass-1234", "wrong")).andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+		submit(path, session, FORM).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("GOOGLE_ALREADY_LINKED"));
+		assertThat(db.queryForObject("SELECT status FROM users WHERE google_sub='another-sub'", String.class)).isEqualTo("PENDING");
+		mvc.perform(delete(BASE + "/me").header("Authorization", header)).andExpect(status().isNoContent());
+		String local = FORM.replace("auth-test", "other-id");
+		submit("/signup/local", null, local).andExpect(status().isCreated());
+		var retry = callback("auth-test-sub", "/signup");
+		submit(path, retry, local.replace("test-pass-1234", "wrong")).andExpect(status().isUnauthorized());
+		submit(path, retry, local).andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isString());
+		assertThat(retry.isInvalid()).isTrue();
+		assertThat(db.queryForObject("SELECT login_id FROM users WHERE google_sub='auth-test-sub' AND email='auth@example.org'",
+				String.class)).isEqualTo("other-id");
+		callback("auth-test-sub", "/auth/callback");
+	}
+
+	@Test
+	void sharedPasswordLimitResetsOnSuccessExpiryAndGoogleLogin() throws Exception {
+		String header = "Bearer " + signup();
+		var pending = callback("another-sub", "/signup");
+		String wrong = FORM.replace("test-pass-1234", "wrong");
+		for (int i = 0; i < 9; i++) submit("/login", null, wrong).andExpect(status().isUnauthorized());
+		submit("/login", null, FORM).andExpect(status().isOk());
+		for (int i = 0; i < 9; i++) submit("/login", null, wrong).andExpect(status().isUnauthorized());
+		submit("/login/google/link", pending, wrong).andExpect(status().isUnauthorized());
+		submit("/login", null, FORM).andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("TOO_MANY_ATTEMPTS"));
+		mvc.perform(get(BASE + "/me").header("Authorization", header)).andExpect(status().isOk());
+		String key = "password:auth-test";
+		assertThat(db.queryForObject("SELECT expires_at BETWEEN clock_timestamp()+interval '9 minutes' AND clock_timestamp()+interval '10 minutes' FROM auth_attempt WHERE attempt_key=?", Boolean.class, key)).isTrue();
+		db.update("UPDATE auth_attempt SET expires_at=expires_at-interval '10 minutes' WHERE attempt_key=?", key);
+		submit("/login", null, FORM).andExpect(status().isOk());
+		submit("/login", null, wrong).andExpect(status().isUnauthorized());
+		callback("auth-test-sub", "/auth/callback");
+		assertThat(db.queryForObject("SELECT count(*) FROM auth_attempt WHERE attempt_key=?", Integer.class, key)).isZero();
+	}
+
+	@Test
+	void missingAccountAndLocalIpAreLimited() throws Exception {
+		for (int i = 0; i < 10; i++) submit("/login", null, FORM).andExpect(status().isUnauthorized());
+		submit("/login", null, FORM).andExpect(status().isTooManyRequests());
+		for (int i = 0; i < 20; i++) submit("/signup/local", null, "{}").andExpect(status().isBadRequest());
+		mvc.perform(post(BASE + "/signup/local").header("X-Forwarded-For", "192.0.2.1").contentType("application/json").content(FORM))
+				.andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.message").value("시도가 너무 많아요. 잠시 후 다시 시도해 주세요."));
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void concurrentWrongPasswordsCommitOnlyTenFailures() throws Exception {
+		String id = UUID.randomUUID().toString();
+		try (var pool = Executors.newFixedThreadPool(6)) {
+			var results = IntStream.range(0, 12).mapToObj(i -> pool.submit(() ->
+					submit("/login", null, FORM.replace("auth-test", id)).andReturn().getResponse().getStatus())).toList();
+			int rejected = 0;
+			for (var result : results) {
+				int status = result.get();
+				assertThat(status).isIn(401, 429);
+				if (status == 429) rejected++;
+			}
+			assertThat(rejected).isEqualTo(2);
+		} finally {
+			db.update("DELETE FROM auth_attempt WHERE attempt_key=?", "password:" + id);
+		}
 	}
 }
