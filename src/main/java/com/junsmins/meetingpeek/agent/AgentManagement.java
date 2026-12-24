@@ -75,6 +75,15 @@ class AgentManagement {
 		return created(OK, mapper.lock(meetingId, inviteId), token);
 	}
 
+	@PostMapping("/end")
+	@ResponseStatus(NO_CONTENT)
+	void end(@PathVariable int meetingId, @RequestHeader(value = "Authorization", required = false) String auth) {
+		int user = tokens.userId(auth);
+		if (member(meetingId, user) != user) throw forbidden();
+		mapper.endParticipation(meetingId);
+		for (int id : mapper.revokeAll(meetingId)) presence.left(meetingId, id, "REMOVED");
+	}
+
 	@DeleteMapping("/{inviteId}")
 	@ResponseStatus(NO_CONTENT)
 	void remove(@PathVariable int meetingId, @PathVariable int inviteId,
