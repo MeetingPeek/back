@@ -72,4 +72,6 @@ log.changeElement(meetingId, userId, elementId, () -> softDelete(meetingId, elem
 
 ELEMENT_CREATE는 종류와 전체 data, ELEMENT_UPDATE는 변경한 data와 변경 전 before, ELEMENT_DELETE는 삭제 전 before를 남긴다. before에는 종류, 데이터와 버전이 있다. 화면은 수정을 재생할 때 payload.data만 적용한다. 삭제 이후에도 과거 화면을 복원할 수 있다.
 
+복원으로 생성한 요소의 `ELEMENT_CREATE`에는 `payload.restoredFrom`이 추가된다. 예를 들어 `{"elementId":12,"seq":38}`은 12번 요소의 38번 이벤트까지 이력을 이어 볼 수 있다는 뜻이다. `seq`는 서버가 확정한 원본 이벤트 순번이며 삭제 이벤트도 포함한다. 복원한 요소를 다시 복원하면 바로 앞 원본을 가리킨다. 일반 생성 이벤트에는 이 필드가 없다.
+
 근거 링크에는 회의 ID와 seq를 함께 사용한다. 같은 순번이라도 회의가 다르면 다른 사건이다. AI가 근거를 조회할 때도 사용자별 접근 권한을 확인한다. 저장된 변경은 사실을 보여주며, 변경 이유를 판단할 때는 당시 채팅 근거를 함께 확인한다.

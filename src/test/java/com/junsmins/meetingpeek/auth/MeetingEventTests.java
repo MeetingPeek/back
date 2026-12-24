@@ -17,6 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 import com.junsmins.meetingpeek.common.error.ApiException;
 import com.junsmins.meetingpeek.event.MeetingEvent;
 import com.junsmins.meetingpeek.event.MeetingEventLog;
+import com.junsmins.meetingpeek.event.MeetingEventLog.RestoredFrom;
 import com.junsmins.meetingpeek.meeting.MeetingService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -122,6 +123,74 @@ class MeetingEventTests {
 				e -> assertThat(e.getCode()).isEqualTo("ERR_ELEMENT_DELETED"));
 		assertThat(canvas.current(meeting, user).elements()).isEmpty();
 		assertThat(deliveries.committed).hasSize(4);
+	}
+
+	private Edit restore(String operation, Integer id, Long seq) {
+		return new Edit(operation, "ELEMENT_CREATE", null, "MEMO", json.createObjectNode(), null, null,
+				new RestoredFrom(id, seq));
+	}
+
+	private void assertSource(MeetingEvent event, MeetingEvent source) {
+		assertThat(event.el()).isNotEqualTo(source.el());
+		assertThat(event.payload().at("/restoredFrom/elementId").asInt()).isEqualTo(source.el());
+		assertThat(event.payload().at("/restoredFrom/seq").asLong()).isEqualTo(source.seq());
+		assertThat(event.payload().get("data").has("restoredFrom")).isFalse();
+	}
+
+	@Test
+	void restoresDeletedMemoAndLinksOnlyTheImmediateSource() {
+		var create = new Edit("original", "ELEMENT_CREATE", null, "MEMO", json.createObjectNode(), null);
+		assertThat(json.writeValueAsString(create)).doesNotContain("restoredFrom");
+		var original = edits.apply(meeting, user, create);
+		assertThat(original.payload().propertyNames()).containsExactlyInAnyOrder("type", "version", "data", "clientOperationId");
+		var deleted = edits.apply(meeting, user, new Edit("erase", "ELEMENT_DELETE", original.el(), null, null, 0));
+		var request = json.readValue("""
+				{"type":"ELEMENT_CREATE","clientOperationId":"undo","elementType":"MEMO","data":{},
+				 "restoredFrom":{"elementId":%d}}
+				""".formatted(original.el()), Edit.class);
+		var restored = edits.apply(meeting, user, request);
+		assertSource(restored, deleted);
+		assertSource(edits.apply(meeting, user, restore("again", restored.el(), null)), restored);
+	}
+
+	@Test
+	void resolvesChatCutoffAndKeepsOriginalResultOnRetry() {
+		var original = log.createElement(meeting, user, () -> db.queryForObject("""
+				INSERT INTO canvas_element(meeting_id, type, data) VALUES (?, 'note', '{}') RETURNING element_id
+				""", Integer.class, meeting));
+		int id = original.el();
+		var moved = log.changeElement(meeting, user, id, () -> move(id));
+		var chat = log.chat(meeting, user, () -> message(meeting));
+		var request = restore("latest", id, null);
+		var first = edits.apply(meeting, user, request);
+		assertSource(first, moved);
+		edits.apply(meeting, user, new Edit("later", "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", 42), null));
+		assertThat(edits.apply(meeting, user, request)).isEqualTo(first);
+		assertThat(canvas.current(meeting, user).elements()).hasSize(2);
+		assertSource(edits.apply(meeting, user, restore("past", id, chat.seq())), moved);
+		assertSource(edits.apply(meeting, user, restore("exact", id, original.seq())), original);
+	}
+
+	@Test
+	void invalidSourcesLeaveNoElementsOrEvents() {
+		var before = log.chat(meeting, user, () -> message(meeting));
+		var create = new Edit("original", "ELEMENT_CREATE", null, "MEMO", json.createObjectNode(), null);
+		int id = edits.apply(meeting, user, create).el();
+		int other = meetings.create(room, user, "다른 회의").meeting().meetingId();
+		int foreign = edits.apply(other, user, create).el();
+		var from = new RestoredFrom(id, null);
+		for (var request : List.of(
+				restore("foreign", foreign, null), restore("missing", Integer.MAX_VALUE, null),
+				restore("early", id, before.seq()), restore("zero", id, 0L), restore("negative", id, -1L),
+				restore("no-id", null, null), restore("zero-id", 0, null), restore("negative-id", -1, null),
+				new Edit("wrong", "ELEMENT_CREATE", null, "RECT", json.createObjectNode(), null, null, from),
+				new Edit("update", "ELEMENT_UPDATE", id, null, json.createObjectNode().put("x", 8), null, null, from),
+				new Edit("delete", "ELEMENT_DELETE", id, null, null, 0, null, from))) {
+			assertThatThrownBy(() -> edits.apply(meeting, user, request)).isInstanceOfSatisfying(ApiException.class,
+					e -> assertThat(e.getCode()).isEqualTo("INVALID_REQUEST"));
+		}
+		assertThat(db.queryForObject("SELECT count(*) FROM canvas_element WHERE meeting_id=?", Integer.class, meeting)).isOne();
+		assertThat(log.history(meeting, user, 0, null, 100).items()).hasSize(2);
 	}
 
 	@Test
